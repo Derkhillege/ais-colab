@@ -99,3 +99,69 @@ def _locking_duration_per_lockage(lockages: pd.DataFrame) -> dict:
         last_stern_clear = pd.Timestamp(members['exit_time'].max())
         durations[lockage_id] = (last_stern_clear - all_aboard).total_seconds()
     return durations
+
+
+def add_waiting_duration(
+    passages_with_lockage: pd.DataFrame,
+    lockages: pd.DataFrame,
+    chamber_name_col: str = CHAMBER_NAME_COL,
+) -> pd.DataFrame:
+    """
+    Add waiting duration, and total waiting duration, per passage.
+
+    Richtlijnen Vaarwegen runs the waiting clock from arrival at the lock until
+    locking begins, which means the time a vessel spends entering the chamber is
+    waiting, not locking. Arrival is taken from observed vessel behaviour -- the
+    inbound lock queue line crossing that opened the passage -- rather than from
+    a mooring, because RVW 4.6.8 notes that waits under 15 minutes produce no
+    mooring at all, so keying on one would systematically lose the short waits.
+    The mooring boundary we therefore cannot see stays named in the passage's
+    unproxied-boundaries record.
+
+    Locking begins when the last vessel of the lockage is aboard, the same
+    boundary `add_locking_duration` uses, so the two quantities meet rather than
+    overlapping or leaving a gap.
+
+    `total_waiting_duration_s` is waiting plus lay-by duration -- the quantity
+    the Dutch 30-minute service norm applies to. Until lay-by is derived (it
+    needs the overligger test), it equals waiting duration for vessels that
+    joined a lockage.
+    """
+    starts = lockage_start_times(lockages, chamber_name_col)
+
+    waiting, total_waiting = [], []
+    for _, passage in passages_with_lockage.iterrows():
+        lockage_id = passage.get('lockage_id')
+        arrival = passage.get('entry_time')
+        start = starts.get(lockage_id)
+        if lockage_id is None or pd.isna(lockage_id) or start is None or pd.isna(arrival):
+            waiting.append(float('nan'))
+            total_waiting.append(float('nan'))
+            continue
+        seconds = (start - pd.Timestamp(arrival)).total_seconds()
+        existing_lay_by = passage.get('lay_by_duration_s')
+        lay_by = float(existing_lay_by) if pd.notna(existing_lay_by) else 0.0
+        waiting.append(seconds)
+        total_waiting.append(seconds + lay_by)
+
+    out = passages_with_lockage.copy().reset_index(drop=True)
+    out['waiting_duration_s'] = pd.Series(waiting, dtype='float64')
+    out['total_waiting_duration_s'] = pd.Series(total_waiting, dtype='float64')
+    return out
+
+
+def lockage_start_times(lockages: pd.DataFrame, chamber_name_col: str = CHAMBER_NAME_COL) -> dict:
+    """
+    When each lockage began: the instant its last vessel was aboard.
+
+    This is the boundary Richtlijnen Vaarwegen closes the waiting clock at and
+    opens the locking clock at, so both quantities read it from here.
+    """
+    if lockages.empty:
+        return {}
+    _require_columns(lockages, ['entry_time', 'lockage_id'], "lockages")
+    placed = lockages[lockages['lockage_id'].notna()]
+    return {
+        lockage_id: pd.Timestamp(members['entry_time'].max())
+        for lockage_id, members in placed.groupby('lockage_id', sort=True)
+    }

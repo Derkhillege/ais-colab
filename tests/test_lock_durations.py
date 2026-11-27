@@ -117,3 +117,128 @@ def test_empty_input_returns_a_typed_empty_result():
     assert len(out) == 0
     assert 'lockage_id' in out.columns
     assert 'locking_duration_s' in out.columns
+
+
+# --- Ticket 08: waiting duration -------------------------------------------
+
+from ais_shader.lock_durations import add_waiting_duration  # noqa: E402
+
+
+def _arrived(mmsi, arrival, chamber_entry, chamber_exit, exit_crossing,
+             passing_duration_s=None, chamber=CHAMBER):
+    arrival_ts = pd.Timestamp(arrival)
+    exit_ts = pd.Timestamp(exit_crossing)
+    row = _passage(mmsi, chamber_entry, chamber_exit, chamber=chamber)
+    row['entry_time'] = arrival_ts
+    row['exit_time'] = exit_ts
+    row['passing_duration_s'] = (
+        passing_duration_s if passing_duration_s is not None
+        else (exit_ts - arrival_ts).total_seconds()
+    )
+    row['unproxied_boundaries'] = (
+        'gates_closing,all_vessels_aboard,stern_clearing_exit_gate,mooring_at_mooring_structure'
+    )
+    return row
+
+
+def test_waiting_duration_runs_from_arrival_to_the_start_of_its_lockage():
+    # Arrives at the lock (crosses the queue line) at 12:00:00. The lockage it
+    # joins starts when the last vessel is aboard, 12:20:00. Waiting is 1200s.
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+        _occupancy('9', '2026-11-20 12:20:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+    ])
+    with_locking = add_locking_duration(passages, lockages)
+
+    out = add_waiting_duration(with_locking, lockages)
+
+    assert out.iloc[0]['waiting_duration_s'] == pytest.approx(1200.0)
+
+
+def test_waiting_duration_includes_the_time_spent_entering_the_chamber():
+    # This vessel entered the chamber at 12:10 but the lockage did not start
+    # until 12:20. Richtlijnen Vaarwegen runs the waiting clock until locking
+    # begins, so those 10 minutes are waiting, not locking.
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+        _occupancy('9', '2026-11-20 12:20:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+    ])
+
+    out = add_waiting_duration(add_locking_duration(passages, lockages), lockages)
+
+    own_chamber_entry_wait = 600.0  # 12:00 -> 12:10, the wrong boundary
+    assert out.iloc[0]['waiting_duration_s'] != pytest.approx(own_chamber_entry_wait)
+    assert out.iloc[0]['waiting_duration_s'] == pytest.approx(1200.0)
+
+
+def test_a_wait_shorter_than_fifteen_minutes_is_still_detected():
+    # RVW 4.6.8 notes such waits produce no mooring at all, so a method keyed
+    # on mooring loses them entirely. 8 minutes must survive here.
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:05:00',
+                 '2026-11-20 12:30:00', '2026-11-20 12:35:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('1', '2026-11-20 12:05:00', '2026-11-20 12:30:00', 'Westkolk#0001'),
+        _occupancy('9', '2026-11-20 12:08:00', '2026-11-20 12:30:00', 'Westkolk#0001'),
+    ])
+
+    out = add_waiting_duration(add_locking_duration(passages, lockages), lockages)
+
+    waiting = out.iloc[0]['waiting_duration_s']
+    assert waiting == pytest.approx(480.0)
+    assert 0 < waiting < 900.0, "a sub-15-minute wait is reported, not rounded away"
+
+
+def test_total_waiting_duration_is_reported_as_its_own_quantity():
+    # The 30-minute Dutch service norm applies to this quantity, not to
+    # passing duration (GLOSSARY.md).
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+    ])
+
+    out = add_waiting_duration(add_locking_duration(passages, lockages), lockages)
+
+    row = out.iloc[0]
+    assert row['total_waiting_duration_s'] == pytest.approx(row['waiting_duration_s'])
+
+
+def test_the_unproxied_boundary_record_survives_into_the_duration_stage():
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+    ])
+
+    out = add_waiting_duration(add_locking_duration(passages, lockages), lockages)
+
+    assert 'mooring_at_mooring_structure' in out.iloc[0]['unproxied_boundaries'], \
+        "arrival is proxied by a line crossing, and the unobserved boundary stays named"
+
+
+def test_an_unknown_lockage_leaves_waiting_duration_null():
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([_occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', None)])
+
+    out = add_waiting_duration(add_locking_duration(passages, lockages), lockages)
+
+    row = out.iloc[0]
+    assert pd.isna(row['waiting_duration_s'])
+    assert row['passing_duration_s'] == pytest.approx(2700.0), "passing duration survives"
