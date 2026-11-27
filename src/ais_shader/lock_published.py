@@ -181,7 +181,7 @@ def _verdict(seam_row) -> object:
 
 def published_figures_to_kpi_table(published: pd.DataFrame) -> pd.DataFrame:
     """
-    Shape a table of published figures like the KPI table the verdict seam eats.
+    Shape a table of published figures like the KPI table the verdict seam takes.
 
     One row per published figure, labelled with the method that published it, so
     that the figures reach the verdict seam exactly as published. There is no
