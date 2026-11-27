@@ -246,7 +246,9 @@ def test_an_unknown_lockage_leaves_waiting_duration_null():
 
 # --- Ticket 09: lay-by duration and overliggers ----------------------------
 
-from ais_shader.lock_durations import add_lay_by_duration  # noqa: E402
+from ais_shader.lock_durations import (  # noqa: E402
+    DECOMPOSITION_TOLERANCE_S, add_lay_by_duration,
+)
 
 
 # An overligger: arrives 12:00, the lockage that starts at 12:20 closes its
@@ -294,14 +296,36 @@ def test_lay_by_splits_the_waiting_interval_rather_than_adding_to_it():
     assert row['total_waiting_duration_s'] == pytest.approx(2700.0), "1200 + 1500"
 
 
-def test_the_decomposition_adds_up_to_the_passing_duration():
+def test_the_three_named_quantities_leave_the_proxy_residual_visible():
+    # GLOSSARY.md decomposes passing = waiting + lay-by + locking. Our clock
+    # stops at the lock queue line, 500m past the gate, so the three named
+    # quantities DO NOT account for the whole passing duration here: they sum to
+    # 3600s against 3900s. The 300s gap is the proxy's, and ADR-0002 requires it
+    # be reported rather than absorbed into one of the named quantities.
     out = _full_decomposition(*_overligger_case())
 
     row = out.iloc[0]
-    parts = (row['waiting_duration_s'] + row['lay_by_duration_s']
-             + row['locking_duration_s'] + row['post_lockage_run_s'])
-    assert parts == pytest.approx(row['passing_duration_s'], abs=1.0)
-    assert row['passing_duration_s'] == pytest.approx(3900.0)
+    named = (row['waiting_duration_s'] + row['lay_by_duration_s'] + row['locking_duration_s'])
+    assert named == pytest.approx(3600.0, abs=DECOMPOSITION_TOLERANCE_S)
+    assert row['passing_duration_s'] == pytest.approx(3900.0, abs=DECOMPOSITION_TOLERANCE_S)
+    assert named < row['passing_duration_s'], \
+        "the named quantities must not silently swallow the run out to the line"
+    assert row['post_lockage_run_s'] == pytest.approx(300.0, abs=DECOMPOSITION_TOLERANCE_S), \
+        "and the residual is reported at its own size"
+    assert named + row['post_lockage_run_s'] == pytest.approx(
+        row['passing_duration_s'], abs=DECOMPOSITION_TOLERANCE_S)
+
+
+def test_the_proxy_caveats_are_carried_on_every_row():
+    # ADR-0003 criterion 3 is not met by a configured line, and the inbound run
+    # inflates waiting duration. Both are stated on the rows, where they would
+    # be acted on, not only in the module docs.
+    out = _full_decomposition(*_overligger_case())
+
+    row = out.iloc[0]
+    assert 'NOT criterion 3' in row['arrival_caveat']
+    assert 'UPPER bound' in row['waiting_caveat']
+    assert 'under-detect' in row['locking_caveat']
 
 
 def test_a_vessel_joining_the_first_available_lockage_has_zero_lay_by():

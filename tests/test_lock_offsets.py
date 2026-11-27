@@ -101,7 +101,7 @@ def test_the_sensitivity_run_reports_one_row_per_offset():
 
 def test_a_verdict_that_flips_across_offsets_raises_internal_ambiguity():
     # At the published 500m the passage measures ~500s, under a 700s norm. At
-    # 2500m the same transit measures ~860s, over it. The verdict is therefore
+    # 2500m the same passage measures ~860s, over it. The verdict is therefore
     # an artefact of one design choice, which is exactly ADR-0002's internal
     # ambiguity -- a sensitivity to the designers' single 500m choice, not
     # evidence that locks are configured inconsistently.
@@ -113,3 +113,39 @@ def test_a_verdict_that_flips_across_offsets_raises_internal_ambiguity():
     assert bool(out['internal_ambiguity'].iloc[0]) is True
     assert out['external_ambiguity'].notna().all()
     assert bool(out['external_ambiguity'].iloc[0]) is False, "only one method was measured"
+
+
+def _two_complex_lines():
+    # Any realistic export holds many complexes; EuRIS models Volkerak as two.
+    return gpd.GeoDataFrame(
+        {'PassageId': ['A-S', 'A-N', 'B-S', 'B-N'], 'Type': [3] * 4,
+         'ISRS': ['A', 'A', 'B', 'B'], 'ObjectName': ['CxA', 'CxA', 'CxB', 'CxB'],
+         'Offset': [500.0] * 4, 'TravelDirection': ['Upstream', 'Downstream'] * 2},
+        geometry=[LineString([(-0.05, 0.0), (0.05, 0.0)]),
+                  LineString([(-0.05, 0.10), (0.05, 0.10)]),
+                  LineString([(-0.05, 0.50), (0.05, 0.50)]),
+                  LineString([(-0.05, 0.60), (0.05, 0.60)])],
+        crs="EPSG:4326")
+
+
+def test_each_pair_opens_about_its_own_midpoint_not_the_layers_centroid():
+    # Measuring from a centroid shared across complexes slides every pair
+    # sideways instead of opening it: the separation stays put while both lines
+    # drift towards or away from the other complexes.
+    lines = _two_complex_lines()
+
+    out = rederive_passage_lines(lines, [1500.0])
+
+    for complex_name in ['CxA', 'CxB']:
+        before = lines[lines['ObjectName'] == complex_name]
+        after = out[out['ObjectName'] == complex_name]
+        sep_before = abs(before.geometry.iloc[1].coords[0][1] - before.geometry.iloc[0].coords[0][1])
+        sep_after = abs(after.geometry.iloc[1].coords[0][1] - after.geometry.iloc[0].coords[0][1])
+        assert sep_after > sep_before, f"{complex_name}'s pair must open outward, not translate"
+        # Each line moves out by the offset delta, so the pair gains twice it.
+        midpoint_before = (before.geometry.iloc[0].coords[0][1]
+                           + before.geometry.iloc[1].coords[0][1]) / 2
+        midpoint_after = (after.geometry.iloc[0].coords[0][1]
+                          + after.geometry.iloc[1].coords[0][1]) / 2
+        assert midpoint_after == pytest.approx(midpoint_before, abs=1e-6), \
+            f"{complex_name}'s midpoint must not move"

@@ -29,7 +29,8 @@ from typing import Optional
 
 import pandas as pd
 
-CHAMBER_NAME_COL = 'ObjectName'
+from .lock_reference import CHAMBER_NAME_COL
+
 
 # ADR-0003's stated direction of error, carried with every agreement report:
 # a report that did not say which way it errs could not be acted on.
@@ -108,30 +109,45 @@ def infer_lockages(
 
 
 def detect_exit_bursts(
-    occupancy: pd.DataFrame,
+    exits: pd.DataFrame,
     burst_gap_minutes: float = 5.0,
     chamber_name_col: str = CHAMBER_NAME_COL,
+    exit_time_col: str = 'exit_time',
 ) -> pd.DataFrame:
     """
-    Group vessels by when they left the lock chamber, independently of occupancy.
+    Group vessels by when they left, reading exit instants and nothing else.
 
     When the far gates open, the vessels aboard leave together, so their exit
     instants cluster. This reads exit times only -- never the overlap between
-    occupancies -- so it can and does disagree with `infer_lockages`. That
-    disagreement is the signal: an independent check is worthless if it shares
-    the failure mode it is meant to catch.
+    occupancies -- so it can and does disagree with `infer_lockages`, and that
+    disagreement is the signal.
+
+    **Which frame you pass decides whether the check is independent.** ADR-0003
+    requires a second signal that does not share co-occupancy's failure mode,
+    and a vessel lost to poor in-chamber reception has no occupancy interval at
+    all -- so it is missing from both signals if both are read off the same
+    occupancy frame. For a genuinely independent check, pass a frame whose exit
+    instants come from outside the polygon detector: the outbound lock queue
+    line crossings of attributed passages (`exit_time` from `lock_passages`,
+    grouped by `lock_chamber`) are measured by line geometry and survive a
+    vessel being invisible inside the chamber.
+
+    Passing the occupancy frame itself is still useful -- it catches members
+    whose occupancy was recorded but whose departure did not cluster -- but it
+    is a weaker check, and the limitation is this function's, not the caller's,
+    to state.
     """
-    _require_columns(occupancy, ['MMSI', chamber_name_col, 'exit_time'], "occupancy")
-    out = occupancy.copy().reset_index(drop=True)
+    _require_columns(exits, ['MMSI', chamber_name_col, exit_time_col], "exits")
+    out = exits.copy().reset_index(drop=True)
     burst_ids: list = [None] * len(out)
     gap = pd.Timedelta(minutes=burst_gap_minutes)
 
     for chamber, visits in out.groupby(chamber_name_col, sort=True):
-        left = visits[visits['exit_time'].notna()].sort_values('exit_time')
+        left = visits[visits[exit_time_col].notna()].sort_values(exit_time_col)
         previous_exit: Optional[pd.Timestamp] = None
         burst_index = 0
         for position, visit in left.iterrows():
-            exit_time = pd.Timestamp(visit['exit_time'])
+            exit_time = pd.Timestamp(visit[exit_time_col])
             if previous_exit is None or (exit_time - previous_exit) > gap:
                 burst_index += 1
             previous_exit = exit_time

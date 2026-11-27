@@ -71,7 +71,7 @@ def evaluate_change_over_time(
     if decomposed_passages.empty:
         return pd.DataFrame(columns=TREND_COLUMNS)
 
-    _refuse_incomparable_periods(decomposed_passages)
+    _refuse_incomparable_periods(decomposed_passages, period_freq)
 
     passages = decomposed_passages.copy()
     passages['_period'] = pd.PeriodIndex(pd.to_datetime(passages['entry_time']), freq=period_freq)
@@ -120,8 +120,8 @@ def evaluate_change_over_time(
 
         rows.append({
             'lock_complex': complex_name,
-            'method': _single_value(group, 'method'),
-            'offset_m': _single_value(group, 'offset_m'),
+            'method': _first_non_null(group, 'method'),
+            'offset_m': _first_non_null(group, 'offset_m'),
             'period_freq': period_freq,
             'change_verdict': verdict,
             'first_period': str(first) if first is not None else None,
@@ -144,7 +144,16 @@ def evaluate_change_over_time(
     return pd.DataFrame(rows)[TREND_COLUMNS]
 
 
-def _refuse_incomparable_periods(passages: pd.DataFrame) -> None:
+def _refuse_incomparable_periods(passages: pd.DataFrame, period_freq: str) -> None:
+    """
+    Refuse periods that were not measured the same way.
+
+    Method and offset are compared directly. Chamber attribution is compared by
+    coverage: a period in which nothing could be attributed to a chamber is not
+    comparable with one in which everything could, because the change reported
+    would be our own attribution coverage moving rather than the lock's
+    performance.
+    """
     for column, label in [('method', 'method'), ('offset_m', 'offset')]:
         if column not in passages.columns:
             continue
@@ -156,8 +165,21 @@ def _refuse_incomparable_periods(passages: pd.DataFrame) -> None:
                 "a change in the lock"
             )
 
+    if 'attribution_status' not in passages.columns:
+        return
+    periods = pd.PeriodIndex(pd.to_datetime(passages['entry_time']), freq=period_freq)
+    attributed_anywhere = set()
+    for period, rows in passages.groupby(periods, sort=True):
+        attributed_anywhere.add(bool((rows['attribution_status'] == 'attributed').any()))
+    if len(attributed_anywhere) > 1:
+        raise ValueError(
+            "chamber attribution coverage differs between periods: some periods attributed "
+            "passages to a lock chamber and others attributed none, so a change read across them "
+            "would be our own attribution coverage moving rather than the lock's performance"
+        )
 
-def _single_value(passages: pd.DataFrame, column: str):
+
+def _first_non_null(passages: pd.DataFrame, column: str):
     if column not in passages.columns:
         return None
     values = passages[column].dropna().unique()

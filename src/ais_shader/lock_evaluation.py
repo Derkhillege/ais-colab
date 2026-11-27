@@ -14,20 +14,80 @@ model-derived rather than ground truth, and says so.
 
 import pandas as pd
 
+from .lock_passages import compute_complex_passages
+from .lock_chamber_attribution import attribute_passages_to_chambers
+from .lock_durations import add_lay_by_duration, add_locking_duration, add_waiting_duration
+from .lock_reference import CHAMBER_NAME_COL, LockReference
+from .lockages import infer_lockages
+from .events import detect_polygon_entry_exit
 from .locks import evaluate_lock_verdicts
+
+COMPARISON_COLUMNS = [
+    'lock_complex', 'lock_chamber', 'published_method', 'quantity',
+    'published_value_s', 'published_aggregation', 'ais_value_s', 'ais_statistic',
+    'ais_percentile', 'match_status', 'divergence_s', 'unproxied_boundaries', 'basis',
+]
 
 MODEL_DERIVED_BASIS = (
     "model-derived: the Richtlijnen Vaarwegen reference frame is inherited from SIVAK, a lock "
     "simulation program, so these are measures against a model and not ground truth"
 )
 
-PUBLISHED_FIGURE_COLS = ['lock_complex', 'method', 'quantity', 'value_s', 'aggregation']
+from .lock_published import PUBLISHED_FIGURE_COLS  # one declaration, in the module that owns it
 
 
 def _require_columns(df: pd.DataFrame, columns: list, label: str) -> None:
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise KeyError(f"{label} is missing required column(s) {missing}. Available: {list(df.columns)}")
+
+
+def compute_lock_kpis(
+    segments_gdf,
+    reference: LockReference,
+    method: str = 'euris',
+    merge_gap_minutes: float = 10.0,
+) -> pd.DataFrame:
+    """
+    One row per vessel passage, decomposed as far as AIS allows.
+
+    This is the spec's single measurement seam: AIS trajectory segments plus one
+    lock complex's reference geometry in, a KPI table out, ready for
+    `evaluate_lock_verdicts` without reshaping. Callers get the whole chain --
+    passage clocking, chamber attribution, lockage inference and the duration
+    decomposition -- rather than having to order five calls correctly.
+
+    Lockage inference runs here rather than being a step the caller supplies, so
+    ADR-0003's fallback needs no separate code path: if inference does not hold,
+    `lockage_id` is null and the locking, waiting and lay-by durations are null
+    with it, while the passing duration stands.
+    """
+    passages = compute_complex_passages(segments_gdf, reference, method=method)
+    attributed = attribute_passages_to_chambers(
+        passages, segments_gdf, reference, merge_gap_minutes=merge_gap_minutes
+    )
+    lockages = _infer_lockages_for(segments_gdf, reference, merge_gap_minutes)
+    with_locking = add_locking_duration(attributed, lockages)
+    with_waiting = add_waiting_duration(with_locking, lockages)
+    return add_lay_by_duration(with_waiting, lockages)
+
+
+def _infer_lockages_for(segments_gdf, reference: LockReference, merge_gap_minutes: float):
+    """Chamber occupancy for this complex, grouped into inferred lockages."""
+    empty = pd.DataFrame(
+        columns=['MMSI', CHAMBER_NAME_COL, 'entry_time', 'exit_time', 'lockage_id']
+    )
+    if reference.chamber_areas.empty or segments_gdf.empty:
+        return empty
+    occupancy = detect_polygon_entry_exit(
+        segments_gdf,
+        reference.chamber_areas,
+        polygon_id_col=CHAMBER_NAME_COL,
+        merge_gap_minutes=merge_gap_minutes,
+    )
+    if occupancy.empty:
+        return empty
+    return infer_lockages(occupancy)
 
 
 def evaluate_ais_verdicts(
@@ -107,9 +167,37 @@ def compare_ais_with_published(
         for key in keys:
             match = match[match[key] == figure[key]]
         if match.empty:
+            # Reported rather than dropped: a published figure with no AIS
+            # counterpart is a statement about our coverage.
+            unmatched = {
+                'lock_complex': figure['lock_complex'],
+                'published_method': figure['method'],
+                'quantity': figure['quantity'],
+                'published_value_s': float(figure['value_s']),
+                'published_aggregation': figure['aggregation'],
+                'ais_value_s': float('nan'),
+                'ais_statistic': None,
+                'ais_percentile': float('nan'),
+                'match_status': 'no_ais_measurement',
+                'divergence_s': float('nan'),
+                'unproxied_boundaries': None,
+                'basis': MODEL_DERIVED_BASIS,
+            }
+            if 'lock_chamber' in keys:
+                unmatched['lock_chamber'] = figure['lock_chamber']
+            rows.append(unmatched)
             continue
         ais = match.iloc[0]
-        ais_value_s = float(ais['value_s_max'])
+        # Compare like with like: subtracting a published mean from our 90th
+        # percentile would report the difference between two statistics as a
+        # divergence between two methods.
+        published_aggregation = str(figure['aggregation']).lower()
+        if published_aggregation == 'mean':
+            ais_value_s = float(ais['mean_s_max'])
+            ais_statistic = 'mean'
+        else:
+            ais_value_s = float(ais['value_s_max'])
+            ais_statistic = f"p{int(round(float(ais['percentile']) * 100))}"
         row = {
             'lock_complex': figure['lock_complex'],
             'published_method': figure['method'],
@@ -117,7 +205,9 @@ def compare_ais_with_published(
             'published_value_s': float(figure['value_s']),
             'published_aggregation': figure['aggregation'],
             'ais_value_s': ais_value_s,
+            'ais_statistic': ais_statistic,
             'ais_percentile': float(ais['percentile']),
+            'match_status': 'matched',
             'divergence_s': ais_value_s - float(figure['value_s']),
             'unproxied_boundaries': ais['unproxied_boundaries'],
             'basis': MODEL_DERIVED_BASIS,

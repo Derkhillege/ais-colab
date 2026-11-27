@@ -66,17 +66,22 @@ def rederive_passage_lines(
 
     metric_crs = lines.estimate_utm_crs()
     metric = lines.to_crs(metric_crs)
-    centre = metric.geometry.union_all().centroid
 
     frames = []
     for offset_m in offsets_m:
         delta_m = float(offset_m) - float(published_offset_m)
-        moved = metric.copy()
-        moved['geometry'] = [
-            _translate_away(geometry, centre, delta_m) for geometry in metric.geometry
-        ]
-        moved['Offset'] = float(offset_m)
-        frames.append(moved.to_crs(lines.crs))
+        for _complex_name, pair in metric.groupby('ObjectName', sort=True):
+            # The centre is this pair's own midpoint, never the whole layer's.
+            # A layer holds hundreds of complexes, and measuring from a shared
+            # centroid would slide every pair towards or away from the others
+            # instead of opening each one outwards.
+            centre = pair.geometry.union_all().centroid
+            moved = pair.copy()
+            moved['geometry'] = [
+                _translate_away(geometry, centre, delta_m) for geometry in pair.geometry
+            ]
+            moved['Offset'] = float(offset_m)
+            frames.append(moved.to_crs(lines.crs))
 
     return gpd.GeoDataFrame(pd.concat(frames, ignore_index=True), crs=lines.crs)
 
@@ -120,15 +125,17 @@ def run_offset_sensitivity(
     offsets, so a verdict that flips anywhere in the sweep is visible on each
     row alongside the value that produced it.
     """
-    rederived = rederive_passage_lines(passage_lines, offsets_m, published_offset_m)
+    lines = select_lock_queue_lines(passage_lines)
+    this_complex = lines[lines['ObjectName'] == complex_name]
+    rederived = rederive_passage_lines(this_complex, offsets_m, published_offset_m)
 
-    measured = []
+    passages_per_offset = []
     rows = []
     for offset_m in offsets_m:
         at_offset = rederived[rederived['Offset'] == float(offset_m)]
         reference = build_lock_reference(complex_name, at_offset)
         passages = compute_complex_passages(segments_gdf, reference, method=method)
-        measured.append(passages)
+        passages_per_offset.append(passages)
 
         verdicts = evaluate_lock_verdicts(passages, norms, percentile=percentile)
         if verdicts.empty:
@@ -153,7 +160,7 @@ def run_offset_sensitivity(
     # The ambiguity flags are a property of the sweep, so they come from one
     # call over every offset at once -- the seam already defines them.
     across_offsets = evaluate_lock_verdicts(
-        pd.concat(measured, ignore_index=True), norms, percentile=percentile
+        pd.concat(passages_per_offset, ignore_index=True), norms, percentile=percentile
     ).iloc[0]
 
     out = pd.DataFrame(rows)

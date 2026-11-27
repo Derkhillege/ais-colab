@@ -32,6 +32,10 @@ PASSAGE_LINE_COLS = ['PassageId', 'Type', 'ISRS', 'ObjectName', 'Offset', 'Trave
 # layer may spell it differently, hence the argument.
 CHAMBER_COMPLEX_COL = 'slslocode'
 
+# The column carrying a lock chamber's own name on a chamber area. Shared by
+# every module that groups by chamber, so the spelling is declared once.
+CHAMBER_NAME_COL = 'ObjectName'
+
 LOCK_COMPLEX_INDEX_COLUMNS = [
     'lock_complex', 'lock_complex_isrs', 'offset_m',
     'n_chamber_areas', 'has_chamber_areas',
@@ -46,7 +50,7 @@ LOCK_COMPLEX_INDEX_DTYPES = {
 }
 
 
-def _require_columns(df, columns: list, label: str) -> None:
+def _require_columns(df: pd.DataFrame, columns: list, label: str) -> None:
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise KeyError(f"{label} is missing required column(s) {missing}. Available: {list(df.columns)}")

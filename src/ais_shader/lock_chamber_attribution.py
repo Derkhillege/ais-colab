@@ -17,9 +17,8 @@ import geopandas as gpd
 import pandas as pd
 
 from .events import detect_polygon_entry_exit
-from .lock_reference import LockReference
+from .lock_reference import CHAMBER_NAME_COL, LockReference
 
-CHAMBER_NAME_COL = 'ObjectName'
 
 ATTRIBUTED = 'attributed'
 UNATTRIBUTED = 'unattributed'

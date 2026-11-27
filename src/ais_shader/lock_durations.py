@@ -17,9 +17,41 @@ time vessels take to leave, and AIS position data cannot separate the two.
 
 import pandas as pd
 
-CHAMBER_NAME_COL = 'ObjectName'
+from .lock_reference import CHAMBER_NAME_COL
+from .lockages import LOCKAGE_UNDER_DETECTION_BIAS
+
 
 LOCKING_DURATION_COLUMNS = ['lockage_id', 'locking_duration_s']
+
+# The tolerance within which the decomposition is checked to add up. The parts
+# are differences between recorded instants, so only float rounding separates
+# their sum from the whole.
+DECOMPOSITION_TOLERANCE_S = 1.0
+
+# ADR-0003 criterion 3 wants measurement boundaries derived from observed vessel
+# behaviour. Arrival here is NOT that: it is the crossing of an externally
+# configured lock queue line, which is the very thing criterion 3 contrasts
+# itself with. Flagged rather than asserted away (docs/agents/domain.md).
+ARRIVAL_IS_AN_EXTERNALLY_CONFIGURED_BOUNDARY = (
+    "arrival is proxied by the crossing of EuRIS's configured lock queue line, 500 m out, not by "
+    "observed vessel behaviour at the lock itself: this satisfies ADR-0003 criterion 4 (waits "
+    "under 15 minutes are still detected, having no mooring to key on) but NOT criterion 3, which "
+    "asks for boundaries derived from behaviour rather than from a configured line"
+)
+
+# The inbound 500 m run is inside the waiting clock and cannot be separated from
+# genuine waiting without a boundary at the lock itself. ADR-0002 requires proxy
+# bias be reported rather than absorbed, so the direction is stated here: the
+# outbound run is quarantined as post_lockage_run_s, while the inbound one
+# inflates waiting duration, and with it total waiting duration -- the quantity
+# the Dutch 30-minute service norm applies to.
+WAITING_INCLUDES_THE_APPROACH_RUN = (
+    "waiting duration is an UPPER bound: it includes the inbound run from the lock queue line to "
+    "the lock, which cannot be separated from waiting without a boundary at the lock itself. The "
+    "outbound equivalent is reported separately as post_lockage_run_s, so the two ends of the "
+    "proxy are treated asymmetrically by necessity, not by choice. Total waiting duration inherits "
+    "the same upward bias, and the 30-minute norm applies to that quantity"
+)
 
 
 def _require_columns(df: pd.DataFrame, columns: list, label: str) -> None:
@@ -67,6 +99,10 @@ def add_locking_duration(
     out = attributed_passages.copy().reset_index(drop=True)
     out['lockage_id'] = pd.Series(lockage_ids, dtype='object')
     out['locking_duration_s'] = pd.Series(locking_durations, dtype='float64')
+    # ADR-0003's bias belongs where it is acted on, not only on the agreement
+    # report: under-detected membership moves the all-aboard instant later,
+    # which shortens waiting duration and lengthens locking duration.
+    out['locking_caveat'] = LOCKAGE_UNDER_DETECTION_BIAS
     return out
 
 
@@ -111,12 +147,16 @@ def add_waiting_duration(
 
     Richtlijnen Vaarwegen runs the waiting clock from arrival at the lock until
     locking begins, which means the time a vessel spends entering the chamber is
-    waiting, not locking. Arrival is taken from observed vessel behaviour -- the
-    inbound lock queue line crossing that opened the passage -- rather than from
-    a mooring, because RVW 4.6.8 notes that waits under 15 minutes produce no
-    mooring at all, so keying on one would systematically lose the short waits.
-    The mooring boundary we therefore cannot see stays named in the passage's
-    unproxied-boundaries record.
+    waiting, not locking.
+
+    Arrival is the inbound lock queue line crossing that opened the passage. That
+    is an externally configured boundary, NOT behaviour observed at the lock, so
+    it does not meet ADR-0003 criterion 3; it is chosen because RVW 4.6.8 notes
+    that waits under 15 minutes produce no mooring at all, so keying on a mooring
+    would systematically lose exactly the short waits criterion 4 demands. Both
+    the conflict and the bias it introduces are carried on every row rather than
+    left implicit -- see ARRIVAL_IS_AN_EXTERNALLY_CONFIGURED_BOUNDARY and
+    WAITING_INCLUDES_THE_APPROACH_RUN.
 
     Locking begins when the last vessel of the lockage is aboard, the same
     boundary `add_locking_duration` uses, so the two quantities meet rather than
@@ -127,7 +167,7 @@ def add_waiting_duration(
     needs the overligger test), it equals waiting duration for vessels that
     joined a lockage.
     """
-    starts = lockage_start_times(lockages, chamber_name_col)
+    starts = lockage_start_times(lockages)
 
     waiting, total_waiting = [], []
     for _, passage in passages_with_lockage.iterrows():
@@ -147,10 +187,12 @@ def add_waiting_duration(
     out = passages_with_lockage.copy().reset_index(drop=True)
     out['waiting_duration_s'] = pd.Series(waiting, dtype='float64')
     out['total_waiting_duration_s'] = pd.Series(total_waiting, dtype='float64')
+    out['waiting_caveat'] = WAITING_INCLUDES_THE_APPROACH_RUN
+    out['arrival_caveat'] = ARRIVAL_IS_AN_EXTERNALLY_CONFIGURED_BOUNDARY
     return out
 
 
-def lockage_start_times(lockages: pd.DataFrame, chamber_name_col: str = CHAMBER_NAME_COL) -> dict:
+def lockage_start_times(lockages: pd.DataFrame) -> dict:
     """
     When each lockage began: the instant its last vessel was aboard.
 
@@ -167,7 +209,7 @@ def lockage_start_times(lockages: pd.DataFrame, chamber_name_col: str = CHAMBER_
     }
 
 
-def lockage_end_times(lockages: pd.DataFrame, chamber_name_col: str = CHAMBER_NAME_COL) -> dict:
+def lockage_end_times(lockages: pd.DataFrame) -> dict:
     """When each lockage ended: the last vessel's stern clearing the exit gate."""
     if lockages.empty:
         return {}
@@ -226,11 +268,11 @@ def add_lay_by_duration(
     zero -- it waited no extra cycle. A vessel whose membership is unknown has a
     null one, because nothing is known either way.
     """
-    starts = lockage_start_times(lockages, chamber_name_col)
-    ends = lockage_end_times(lockages, chamber_name_col)
+    starts = lockage_start_times(lockages)
+    ends = lockage_end_times(lockages)
     chambers = _chamber_of_lockage(lockages, chamber_name_col)
 
-    is_overligger, lay_by, waiting, total_waiting, run_out = [], [], [], [], []
+    is_overligger, lay_by, waiting, total_waiting, post_lockage_run = [], [], [], [], []
     for _, passage in passages_with_waiting.iterrows():
         lockage_id = passage.get('lockage_id')
         arrival = passage.get('entry_time')
@@ -240,7 +282,7 @@ def add_lay_by_duration(
             lay_by.append(float('nan'))
             waiting.append(passage.get('waiting_duration_s', float('nan')))
             total_waiting.append(passage.get('total_waiting_duration_s', float('nan')))
-            run_out.append(float('nan'))
+            post_lockage_run.append(float('nan'))
             continue
 
         arrival_ts = pd.Timestamp(arrival)
@@ -267,7 +309,7 @@ def add_lay_by_duration(
 
         end = ends.get(lockage_id)
         exit_crossing = passage.get('exit_time')
-        run_out.append(
+        post_lockage_run.append(
             (pd.Timestamp(exit_crossing) - end).total_seconds()
             if end is not None and pd.notna(end) and pd.notna(exit_crossing)
             else float('nan')
@@ -278,5 +320,5 @@ def add_lay_by_duration(
     out['lay_by_duration_s'] = pd.Series(lay_by, dtype='float64')
     out['waiting_duration_s'] = pd.Series(waiting, dtype='float64')
     out['total_waiting_duration_s'] = pd.Series(total_waiting, dtype='float64')
-    out['post_lockage_run_s'] = pd.Series(run_out, dtype='float64')
+    out['post_lockage_run_s'] = pd.Series(post_lockage_run, dtype='float64')
     return out

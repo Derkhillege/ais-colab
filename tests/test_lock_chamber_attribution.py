@@ -62,7 +62,7 @@ def _segment(mmsi, start_xy, end_xy, start_time, duration_s):
 
 
 # Crossing segments: south line at 12:03:20, north line at 12:11:40.
-def _transit_segments(mmsi='244000001'):
+def _passage_segments(mmsi='244000001'):
     return [
         _segment(mmsi, (0.0, -0.02), (0.0, 0.02), '2026-11-20 12:00:00', 400),
         _segment(mmsi, (0.0, 0.09), (0.0, 0.13), '2026-11-20 12:10:00', 400),
@@ -88,7 +88,7 @@ def _run(segment_rows, chamber_rows, merge_gap_minutes=10.0):
 
 
 def test_passage_is_attributed_to_the_chamber_it_occupied():
-    out = _run(_transit_segments() + _clean_chamber_visit(), [_chamber('Westkolk', 0.040, 0.060)])
+    out = _run(_passage_segments() + _clean_chamber_visit(), [_chamber('Westkolk', 0.040, 0.060)])
 
     assert len(out) == 1
     row = out.iloc[0]
@@ -101,7 +101,7 @@ def test_passage_is_attributed_to_the_chamber_it_occupied():
 
 def test_passage_matching_no_chamber_area_is_labelled_and_retained():
     # The chamber sits north of the complex, nowhere the vessel went.
-    out = _run(_transit_segments() + _clean_chamber_visit(), [_chamber('Westkolk', 0.20, 0.21)])
+    out = _run(_passage_segments() + _clean_chamber_visit(), [_chamber('Westkolk', 0.20, 0.21)])
 
     assert len(out) == 1, "retained, never dropped"
     row = out.iloc[0]
@@ -122,7 +122,7 @@ def test_in_chamber_reception_flicker_is_absorbed_into_one_visit():
         _segment('244000001', (0.0, 0.035), (0.0, 0.050), '2026-11-20 12:07:00', 60),
         _segment('244000001', (0.0, 0.050), (0.0, 0.065), '2026-11-20 12:08:00', 60),
     ]
-    out = _run(_transit_segments() + flicker, [_chamber('Westkolk', 0.040, 0.060)])
+    out = _run(_passage_segments() + flicker, [_chamber('Westkolk', 0.040, 0.060)])
 
     assert len(out) == 1
     row = out.iloc[0]
@@ -142,7 +142,7 @@ def test_two_candidate_chambers_are_resolved_by_longest_occupancy():
         _segment('244000001', (0.0, 0.055), (0.0, 0.065), '2026-11-20 12:06:00', 60),
         _segment('244000001', (0.0, 0.065), (0.0, 0.075), '2026-11-20 12:08:00', 60),
     ]
-    out = _run(_transit_segments() + both,
+    out = _run(_passage_segments() + both,
                [_chamber('Westkolk', 0.040, 0.050), _chamber('Oostkolk', 0.060, 0.070)])
 
     row = out.iloc[0]
@@ -154,7 +154,7 @@ def test_two_candidate_chambers_are_resolved_by_longest_occupancy():
 def test_only_the_chambers_of_this_complex_are_considered():
     # EuRIS models Volkerak as two complexes. A chamber belonging to the other
     # one must not attract this complex's passages.
-    out = _run(_transit_segments() + _clean_chamber_visit(),
+    out = _run(_passage_segments() + _clean_chamber_visit(),
                [_chamber('Oostkolk', 0.040, 0.060, complex_isrs=OTHER_COMPLEX_ISRS)])
 
     assert out.iloc[0]['attribution_status'] == 'unattributed'
@@ -162,8 +162,8 @@ def test_only_the_chambers_of_this_complex_are_considered():
 
 
 def test_attribution_share_is_reportable_per_complex():
-    attributed = _run(_transit_segments('244000001') + _clean_chamber_visit('244000001')
-                      + _transit_segments('244000002'),
+    attributed = _run(_passage_segments('244000001') + _clean_chamber_visit('244000001')
+                      + _passage_segments('244000002'),
                       [_chamber('Westkolk', 0.040, 0.060)])
 
     summary = summarise_chamber_attribution(attributed)
@@ -188,7 +188,7 @@ def test_empty_passages_return_a_typed_empty_result():
     empty_passages = compute_complex_passages(empty_segments, reference)
 
     out = attribute_passages_to_chambers(empty_passages, empty_segments, reference)
-    populated = _run(_transit_segments() + _clean_chamber_visit(),
+    populated = _run(_passage_segments() + _clean_chamber_visit(),
                      [_chamber('Westkolk', 0.040, 0.060)])
 
     assert len(out) == 0

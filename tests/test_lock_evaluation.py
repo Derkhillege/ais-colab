@@ -10,7 +10,8 @@ from ais_shader.lock_durations import (
     add_lay_by_duration, add_locking_duration, add_waiting_duration,
 )
 from ais_shader.lock_evaluation import (
-    MODEL_DERIVED_BASIS, compare_ais_with_published, evaluate_ais_verdicts,
+    MODEL_DERIVED_BASIS, compare_ais_with_published, compute_lock_kpis,
+    evaluate_ais_verdicts,
 )
 
 COMPLEX = 'Volkeraksluizen'
@@ -54,17 +55,8 @@ def _pipeline(extra_segments=(), chambers=(('Westkolk', 0.040, 0.060),)):
     ] + list(extra_segments)
     segments = gpd.GeoDataFrame(rows, crs="EPSG:4326")
     reference = build_lock_reference(COMPLEX, _lines(), _chambers(chambers))
-    passages = compute_complex_passages(segments, reference)
-    attributed = attribute_passages_to_chambers(passages, segments, reference)
-    occupancy = attributed  # occupancy intervals already carried per passage
-    lockages = pd.DataFrame([
-        {'MMSI': row['MMSI'], 'ObjectName': row['lock_chamber'],
-         'entry_time': row['chamber_entry_time'], 'exit_time': row['chamber_exit_time'],
-         'lockage_id': f"{row['lock_chamber']}#0001"}
-        for _, row in occupancy.iterrows() if pd.notna(row['lock_chamber'])
-    ])
-    with_locking = add_locking_duration(attributed, lockages)
-    return add_lay_by_duration(add_waiting_duration(with_locking, lockages), lockages)
+    # The real seam, with lockages genuinely inferred rather than fabricated.
+    return compute_lock_kpis(segments, reference)
 
 
 def _norms(norm_s, keys=(COMPLEX,), quantity='passing_duration_s'):
@@ -149,3 +141,47 @@ def test_divergence_is_reported_with_the_unproxied_boundary_record():
     assert 'gates_closing' in str(row['unproxied_boundaries'])
     assert row['published_aggregation'] == 'mean', "the publisher's own aggregation is inherited"
     assert row['basis'] == MODEL_DERIVED_BASIS
+
+
+def test_the_seam_infers_lockages_rather_than_taking_a_grouping():
+    # The whole chain in one call, with lockage membership inferred from
+    # chamber occupancy -- not supplied by the caller.
+    out = _pipeline()
+
+    row = out.iloc[0]
+    assert row['lockage_id'] is not None and pd.notna(row['lockage_id'])
+    assert '#' in str(row['lockage_id']), "an inferred lockage identifier, per chamber"
+    assert row['lock_chamber'] == 'Westkolk'
+    assert row['passing_duration_s'] == pytest.approx(500.0, abs=5.0)
+    for quantity in ['waiting_duration_s', 'locking_duration_s', 'lay_by_duration_s',
+                     'total_waiting_duration_s', 'post_lockage_run_s']:
+        assert quantity in out.columns
+
+
+def test_divergence_compares_like_with_like():
+    # Subtracting a published mean from our 90th percentile would report the
+    # gap between two statistics as a divergence between two methods.
+    ais = evaluate_ais_verdicts(_pipeline(), _norms(300.0), by_chamber=True)
+    published = pd.DataFrame([{
+        'lock_complex': COMPLEX, 'lock_chamber': 'Westkolk', 'method': 'euris',
+        'quantity': 'passing_duration_s', 'value_s': 1800.0, 'aggregation': 'mean',
+    }])
+
+    row = compare_ais_with_published(ais, published).iloc[0]
+
+    assert row['ais_statistic'] == 'mean', "matched to the publisher's own aggregation"
+    assert row['divergence_s'] == pytest.approx(row['ais_value_s'] - 1800.0, abs=1.0)
+
+
+def test_a_published_figure_with_no_ais_measurement_is_reported_not_dropped():
+    ais = evaluate_ais_verdicts(_pipeline(), _norms(300.0), by_chamber=True)
+    published = pd.DataFrame([{
+        'lock_complex': COMPLEX, 'lock_chamber': 'Oostkolk', 'method': 'euris',
+        'quantity': 'passing_duration_s', 'value_s': 1800.0, 'aggregation': 'mean',
+    }])
+
+    out = compare_ais_with_published(ais, published)
+
+    assert len(out) == 1, "coverage is a finding, not something to silently skip"
+    assert out.iloc[0]['match_status'] == 'no_ais_measurement'
+    assert pd.isna(out.iloc[0]['ais_value_s'])

@@ -159,3 +159,30 @@ def test_empty_occupancy_returns_typed_empty_results():
     assert len(bursts) == 0
     assert agreement.n_vessel_pairs_sharing_lockage == 0
     assert pd.isna(agreement.agreement), "no pairs means no agreement rate, not 1.0"
+
+
+def test_an_exit_signal_from_line_crossings_recovers_a_member_reception_lost():
+    # ADR-0003 demands a check that does not share co-occupancy's failure mode.
+    # Vessel '2' was invisible inside the chamber, so it has no occupancy
+    # interval at all and co-occupancy cannot see it -- but its outbound lock
+    # queue line crossing was measured by line geometry and is still there.
+    occupancy = _occupancy([('1', CHAMBER, '2026-11-20 12:00:00', '2026-11-20 12:20:00')])
+    line_crossing_exits = pd.DataFrame([
+        {'MMSI': '1', 'lock_chamber': CHAMBER, 'exit_time': pd.Timestamp('2026-11-20 12:22:00')},
+        {'MMSI': '2', 'lock_chamber': CHAMBER, 'exit_time': pd.Timestamp('2026-11-20 12:23:00')},
+    ])
+
+    lockages = infer_lockages(occupancy)
+    independent = detect_exit_bursts(
+        line_crossing_exits, burst_gap_minutes=5.0, chamber_name_col='lock_chamber'
+    )
+
+    assert set(lockages['MMSI']) == {'1'}, "co-occupancy never saw vessel 2"
+    assert independent['exit_burst_id'].nunique() == 1
+    assert set(independent['MMSI']) == {'1', '2'}, "the line-crossing signal still has both"
+
+    agreement = score_lockage_agreement(lockages, independent)
+    assert agreement.n_vessel_pairs_sharing_lockage == 0
+    assert agreement.n_vessel_pairs_sharing_exit_burst == 1
+    assert agreement.agreement == pytest.approx(0.0), \
+        "the independent signal disagrees, which is exactly what it is for"

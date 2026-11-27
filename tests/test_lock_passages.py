@@ -62,7 +62,7 @@ def _reference(offset_m=500.0):
     return build_lock_reference('Volkeraksluizen', _passage_lines(offset_m))
 
 
-# A northbound transit. Segment 1 runs (0, -0.02) -> (0, 0.02) over 400s from
+# A northbound passage. Segment 1 runs (0, -0.02) -> (0, 0.02) over 400s from
 # 12:00:00, so it crosses the southern line at its midpoint: 12:03:20. Segment 2
 # runs (0, 0.09) -> (0, 0.13) over 400s from 12:10:00, so it crosses the northern
 # line a quarter of the way along: 12:11:40. The passing duration between those
@@ -71,7 +71,7 @@ def _reference(offset_m=500.0):
 # Every segment-boundary answer differs: start-to-start and end-to-end are both
 # 600s, and the gap from segment 1's end to segment 2's start is 360s. So this
 # fixture can tell interpolation from boundary arithmetic.
-def _northbound_transit(mmsi='244000001'):
+def _northbound_passage(mmsi='244000001'):
     return [
         _segment(mmsi, (0.0, -0.02), (0.0, 0.02), '2026-11-20 12:00:00', 400),
         _segment(mmsi, (0.0, 0.09), (0.0, 0.13), '2026-11-20 12:10:00', 400),
@@ -82,8 +82,8 @@ INTERPOLATED_DURATION_S = 500.0
 BOUNDARY_DURATIONS_S = (600.0, 360.0)
 
 
-def test_transiting_vessel_yields_one_passage():
-    out = compute_complex_passages(_segments(_northbound_transit()), _reference())
+def test_vessel_getting_past_the_complex_yields_one_passage():
+    out = compute_complex_passages(_segments(_northbound_passage()), _reference())
 
     assert len(out) == 1
     row = out.iloc[0]
@@ -96,7 +96,7 @@ def test_transiting_vessel_yields_one_passage():
 
 
 def test_passing_duration_comes_from_interpolated_crossing_times():
-    out = compute_complex_passages(_segments(_northbound_transit()), _reference())
+    out = compute_complex_passages(_segments(_northbound_passage()), _reference())
 
     duration = out.iloc[0]['passing_duration_s']
     assert duration == pytest.approx(INTERPOLATED_DURATION_S, abs=1.0)
@@ -106,7 +106,7 @@ def test_passing_duration_comes_from_interpolated_crossing_times():
 
 
 def test_method_and_offset_are_carried_on_every_row():
-    out = compute_complex_passages(_segments(_northbound_transit()), _reference(offset_m=300.0))
+    out = compute_complex_passages(_segments(_northbound_passage()), _reference(offset_m=300.0))
 
     row = out.iloc[0]
     assert row['method'] == 'euris'
@@ -114,7 +114,7 @@ def test_method_and_offset_are_carried_on_every_row():
 
 
 def test_unproxied_boundaries_are_recorded_for_the_method():
-    out = compute_complex_passages(_segments(_northbound_transit()), _reference())
+    out = compute_complex_passages(_segments(_northbound_passage()), _reference())
 
     # ADR-0002: the comparison must record, per method, which clock boundaries
     # have no AIS proxy. Line-crossing geometry cannot see a gate or a mooring.
@@ -125,13 +125,17 @@ def test_unproxied_boundaries_are_recorded_for_the_method():
 
 
 def test_direction_distinguishes_the_two_travel_directions():
-    northbound = compute_complex_passages(_segments(_northbound_transit()), _reference())
+    northbound = compute_complex_passages(_segments(_northbound_passage()), _reference())
     southbound_rows = [
         _segment('244000002', (0.0, 0.13), (0.0, 0.09), '2026-11-20 12:00:00', 400),
         _segment('244000002', (0.0, 0.02), (0.0, -0.02), '2026-11-20 12:10:00', 400),
     ]
     southbound = compute_complex_passages(_segments(southbound_rows), _reference())
 
+    # The convention is the existing one: detect_line_crossings labels a
+    # crossing 'up' or 'down' by the same normal-vector rule the passage
+    # analysis uses, and this layer passes it through untranslated.
+    assert {northbound.iloc[0]['direction'], southbound.iloc[0]['direction']} == {'up', 'down'}
     assert northbound.iloc[0]['direction'] != southbound.iloc[0]['direction']
     assert southbound.iloc[0]['entry_passage_id'] == 'VK-NORTH', "entered from the north"
 
@@ -150,9 +154,9 @@ def test_vessel_still_inside_when_the_window_ends_is_retained_and_labelled():
     assert row['entry_passage_id'] == 'VK-SOUTH'
 
 
-def test_vessel_that_turns_back_without_transiting_yields_no_passage():
+def test_vessel_that_turns_back_without_getting_past_yields_no_passage():
     # Crosses the southern line northbound, then crosses the same line back
-    # southbound: it never got past the lock complex, so it never passed it.
+    # southbound: it never got past the lock complex, so it made no passage.
     rows = [
         _segment('244000004', (0.0, -0.02), (0.0, 0.02), '2026-11-20 12:00:00', 400),
         _segment('244000004', (0.0, 0.02), (0.0, -0.02), '2026-11-20 12:20:00', 400),
@@ -166,7 +170,7 @@ def test_vessel_that_turns_back_without_transiting_yields_no_passage():
 def test_two_vessels_are_paired_independently():
     # Interleaved in time: a naive global pairing would cross-match them.
     rows = (
-        _northbound_transit('244000005')
+        _northbound_passage('244000005')
         + [
             _segment('244000006', (0.0, -0.02), (0.0, 0.02), '2026-11-20 12:05:00', 400),
             _segment('244000006', (0.0, 0.09), (0.0, 0.13), '2026-11-20 12:15:00', 400),
@@ -188,7 +192,7 @@ def test_empty_segments_return_a_typed_empty_result():
     )
 
     out = compute_complex_passages(empty, _reference())
-    populated = compute_complex_passages(_segments(_northbound_transit()), _reference())
+    populated = compute_complex_passages(_segments(_northbound_passage()), _reference())
 
     assert len(out) == 0
     assert list(out.columns) == PASSAGE_COLUMNS
@@ -196,5 +200,5 @@ def test_empty_segments_return_a_typed_empty_result():
 
 
 def test_schema_is_stable_for_a_populated_result():
-    out = compute_complex_passages(_segments(_northbound_transit()), _reference())
+    out = compute_complex_passages(_segments(_northbound_passage()), _reference())
     assert list(out.columns) == PASSAGE_COLUMNS
