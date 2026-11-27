@@ -165,3 +165,118 @@ def lockage_start_times(lockages: pd.DataFrame, chamber_name_col: str = CHAMBER_
         lockage_id: pd.Timestamp(members['entry_time'].max())
         for lockage_id, members in placed.groupby('lockage_id', sort=True)
     }
+
+
+def lockage_end_times(lockages: pd.DataFrame, chamber_name_col: str = CHAMBER_NAME_COL) -> dict:
+    """When each lockage ended: the last vessel's stern clearing the exit gate."""
+    if lockages.empty:
+        return {}
+    _require_columns(lockages, ['exit_time', 'lockage_id'], "lockages")
+    placed = lockages[lockages['lockage_id'].notna()]
+    ends = {}
+    for lockage_id, members in placed.groupby('lockage_id', sort=True):
+        ends[lockage_id] = (
+            pd.NaT if members['exit_time'].isna().any()
+            else pd.Timestamp(members['exit_time'].max())
+        )
+    return ends
+
+
+def _chamber_of_lockage(lockages: pd.DataFrame, chamber_name_col: str) -> dict:
+    placed = lockages[lockages['lockage_id'].notna()] if not lockages.empty else lockages
+    if placed.empty:
+        return {}
+    return {
+        lockage_id: members[chamber_name_col].iloc[0]
+        for lockage_id, members in placed.groupby('lockage_id', sort=True)
+    }
+
+
+def add_lay_by_duration(
+    passages_with_waiting: pd.DataFrame,
+    lockages: pd.DataFrame,
+    chamber_name_col: str = CHAMBER_NAME_COL,
+) -> pd.DataFrame:
+    """
+    Identify overliggers and measure their lay-by duration.
+
+    An *overligger* could not join the first lockage after it arrived and had to
+    wait a further cycle. It is identified here as a vessel that had arrived at
+    the lock before a lockage of its chamber began, yet is not a member of that
+    lockage -- the gates closed in front of it. Lay-by duration then runs from
+    that missed lockage's start until the lockage it does join begins, which is
+    how Richtlijnen Vaarwegen bounds the quantity.
+
+    Deriving the status from the missed lockage, rather than from which mooring
+    space the vessel occupied, is deliberate: GLOSSARY.md keeps the forming-up
+    area and the waiting area distinct, and no area geometry is consulted here,
+    so the two cannot be conflated.
+
+    Lay-by splits the waiting interval instead of adding to it -- RVW runs the
+    waiting clock until locking *or lay-by* begins -- so waiting duration is
+    re-cut to end at the missed lockage and total waiting duration is unchanged.
+
+    `post_lockage_run_s` is the proxy residual this method cannot avoid: the
+    stretch from the chamber exit out to the lock queue line, which RVW's
+    decomposition does not contain because its clock stops at the gate. It is
+    reported rather than absorbed, so the decomposition adds up honestly and
+    the proxy's contribution stays visible (ADR-0002).
+
+    A vessel that joined the first available lockage has a lay-by duration of
+    zero -- it waited no extra cycle. A vessel whose membership is unknown has a
+    null one, because nothing is known either way.
+    """
+    starts = lockage_start_times(lockages, chamber_name_col)
+    ends = lockage_end_times(lockages, chamber_name_col)
+    chambers = _chamber_of_lockage(lockages, chamber_name_col)
+
+    is_overligger, lay_by, waiting, total_waiting, run_out = [], [], [], [], []
+    for _, passage in passages_with_waiting.iterrows():
+        lockage_id = passage.get('lockage_id')
+        arrival = passage.get('entry_time')
+        joined_start = starts.get(lockage_id)
+        if lockage_id is None or pd.isna(lockage_id) or joined_start is None or pd.isna(arrival):
+            is_overligger.append(pd.NA)
+            lay_by.append(float('nan'))
+            waiting.append(passage.get('waiting_duration_s', float('nan')))
+            total_waiting.append(passage.get('total_waiting_duration_s', float('nan')))
+            run_out.append(float('nan'))
+            continue
+
+        arrival_ts = pd.Timestamp(arrival)
+        chamber = chambers.get(lockage_id)
+        missed = sorted(
+            start for other_id, start in starts.items()
+            if other_id != lockage_id
+            and chambers.get(other_id) == chamber
+            and arrival_ts < start < joined_start
+        )
+        if missed:
+            lay_by_start = missed[0]
+            is_overligger.append(True)
+            lay_by_s = (joined_start - lay_by_start).total_seconds()
+            waiting_s = (lay_by_start - arrival_ts).total_seconds()
+        else:
+            is_overligger.append(False)
+            lay_by_s = 0.0
+            waiting_s = (joined_start - arrival_ts).total_seconds()
+
+        lay_by.append(lay_by_s)
+        waiting.append(waiting_s)
+        total_waiting.append(waiting_s + lay_by_s)
+
+        end = ends.get(lockage_id)
+        exit_crossing = passage.get('exit_time')
+        run_out.append(
+            (pd.Timestamp(exit_crossing) - end).total_seconds()
+            if end is not None and pd.notna(end) and pd.notna(exit_crossing)
+            else float('nan')
+        )
+
+    out = passages_with_waiting.copy().reset_index(drop=True)
+    out['is_overligger'] = pd.Series(is_overligger, dtype='boolean')
+    out['lay_by_duration_s'] = pd.Series(lay_by, dtype='float64')
+    out['waiting_duration_s'] = pd.Series(waiting, dtype='float64')
+    out['total_waiting_duration_s'] = pd.Series(total_waiting, dtype='float64')
+    out['post_lockage_run_s'] = pd.Series(run_out, dtype='float64')
+    return out

@@ -242,3 +242,109 @@ def test_an_unknown_lockage_leaves_waiting_duration_null():
     row = out.iloc[0]
     assert pd.isna(row['waiting_duration_s'])
     assert row['passing_duration_s'] == pytest.approx(2700.0), "passing duration survives"
+
+
+# --- Ticket 09: lay-by duration and overliggers ----------------------------
+
+from ais_shader.lock_durations import add_lay_by_duration  # noqa: E402
+
+
+# An overligger: arrives 12:00, the lockage that starts at 12:20 closes its
+# gates in front of it, and it joins the next one, which starts 12:45 and ends
+# 13:00. It clears the outbound line at 13:05.
+#   waiting  12:00 -> 12:20 = 1200s
+#   lay-by   12:20 -> 12:45 = 1500s
+#   locking  12:45 -> 13:00 =  900s
+#   run out  13:00 -> 13:05 =  300s
+#   passing  12:00 -> 13:05 = 3900s  (and 1200+1500+900+300 = 3900)
+def _overligger_case():
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:40:00',
+                 '2026-11-20 13:00:00', '2026-11-20 13:05:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('8', '2026-11-20 12:10:00', '2026-11-20 12:30:00', 'Westkolk#0001'),
+        _occupancy('9', '2026-11-20 12:20:00', '2026-11-20 12:30:00', 'Westkolk#0001'),
+        _occupancy('1', '2026-11-20 12:40:00', '2026-11-20 13:00:00', 'Westkolk#0002'),
+        _occupancy('7', '2026-11-20 12:45:00', '2026-11-20 13:00:00', 'Westkolk#0002'),
+    ])
+    return passages, lockages
+
+
+def _full_decomposition(passages, lockages):
+    with_locking = add_locking_duration(passages, lockages)
+    with_waiting = add_waiting_duration(with_locking, lockages)
+    return add_lay_by_duration(with_waiting, lockages)
+
+
+def test_an_overligger_is_identified_and_its_lay_by_measured():
+    out = _full_decomposition(*_overligger_case())
+
+    row = out.iloc[0]
+    assert bool(row['is_overligger']) is True
+    assert row['lay_by_duration_s'] == pytest.approx(1500.0)
+
+
+def test_lay_by_splits_the_waiting_interval_rather_than_adding_to_it():
+    out = _full_decomposition(*_overligger_case())
+
+    row = out.iloc[0]
+    assert row['waiting_duration_s'] == pytest.approx(1200.0), \
+        "waiting now ends where lay-by begins, at the lockage it missed"
+    assert row['total_waiting_duration_s'] == pytest.approx(2700.0), "1200 + 1500"
+
+
+def test_the_decomposition_adds_up_to_the_passing_duration():
+    out = _full_decomposition(*_overligger_case())
+
+    row = out.iloc[0]
+    parts = (row['waiting_duration_s'] + row['lay_by_duration_s']
+             + row['locking_duration_s'] + row['post_lockage_run_s'])
+    assert parts == pytest.approx(row['passing_duration_s'], abs=1.0)
+    assert row['passing_duration_s'] == pytest.approx(3900.0)
+
+
+def test_a_vessel_joining_the_first_available_lockage_has_zero_lay_by():
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([
+        _occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', 'Westkolk#0001'),
+    ])
+
+    out = _full_decomposition(passages, lockages)
+
+    row = out.iloc[0]
+    assert row['lay_by_duration_s'] == pytest.approx(0.0), "zero, not null: it waited no extra cycle"
+    assert not pd.isna(row['lay_by_duration_s'])
+    assert bool(row['is_overligger']) is False
+
+
+def test_unknown_lockage_membership_leaves_lay_by_null_not_zero():
+    passages = pd.DataFrame([
+        _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
+                 '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
+    ])
+    lockages = pd.DataFrame([_occupancy('1', '2026-11-20 12:10:00', '2026-11-20 12:40:00', None)])
+
+    out = _full_decomposition(passages, lockages)
+
+    row = out.iloc[0]
+    assert pd.isna(row['lay_by_duration_s']), "unknown is not zero"
+    assert pd.isna(row['is_overligger'])
+
+
+def test_overligger_status_needs_no_mooring_area_geometry():
+    # GLOSSARY.md keeps the forming-up area and the waiting area distinct:
+    # occupying the latter already means a cycle was missed. Deriving
+    # overligger status from the missed lockage rather than from which area the
+    # vessel sat in is what keeps them from being conflated -- so no area
+    # geometry is consulted at all.
+    passages, lockages = _overligger_case()
+
+    out = _full_decomposition(passages, lockages)
+
+    assert bool(out.iloc[0]['is_overligger']) is True
+    for forbidden in ['forming_up_area', 'waiting_area']:
+        assert forbidden not in out.columns
