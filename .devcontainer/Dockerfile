@@ -15,16 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     p7zip-full \
     && rm -rf /var/lib/apt/lists/*
-
-# GitHub CLI: the issue tracker runs on it (docs/agents/issue-tracker.md).
-# Pinned and checksum-verified rather than added as a third-party apt source.
-RUN curl -fsSL -o /tmp/gh.tar.gz \
-      https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_amd64.tar.gz \
- && echo "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033  /tmp/gh.tar.gz" \
-      | sha256sum -c - \
- && tar -xzf /tmp/gh.tar.gz -C /tmp \
- && install -m 0755 /tmp/gh_2.106.0_linux_amd64/bin/gh /usr/local/bin/gh \
- && rm -rf /tmp/gh.tar.gz /tmp/gh_2.106.0_linux_amd64
+# p7zip-full provides the 7z tool that src/ais_shader/preprocessing.py requires
+# to read encrypted archives; without it tests/test_encrypted_zip.py fails.
+# Only the tool's own dependencies belong in this file. Tooling that exists to
+# support coding agents is not declared here — see docs/adr/0004.
 
 # Install uv using the official image
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/

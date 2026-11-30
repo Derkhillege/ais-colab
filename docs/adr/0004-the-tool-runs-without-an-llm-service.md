@@ -58,6 +58,18 @@ holds for every ticket: a feature that would need a model at runtime is not
 implementable as specified, and the ticket goes back for redesign rather than
 being satisfied with a model call.
 
+The dependency list follows it too. Tooling that exists to support coding
+agents is not a dependency of the tool, so it is not declared in
+`pyproject.toml` or `.devcontainer/Dockerfile` however convenient that would
+be. `gh` is the worked example: the issue tracker runs on it and no code path
+touches it, so it belongs in the developer's local devcontainer, outside this
+repository. The test is who needs it, not who installed it — `p7zip-full` is
+needed by `src/ais_shader/preprocessing.py` and so is declared.
+
+This keeps the declared environment an honest statement of what the software
+requires. A maintainer at `TUDelft-CITG` who builds from `.devcontainer/` gets
+what the tool needs and nothing that only an agent needed.
+
 Provenance follows the same principle. Contributions to `upstream` carry no LLM
 information, as set out in
 [`docs/agents/contributing-upstream.md`](../agents/contributing-upstream.md).

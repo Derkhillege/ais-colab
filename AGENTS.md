@@ -12,8 +12,9 @@ uv run pytest tests/
 fails for a reason in this repo. Two conditions:
 
 - **`p7zip` on PATH**, or the two `test_encrypted_zip.py` tests fail with a
-  `RuntimeError` naming the missing `7z` tool. `apt install p7zip-full` needs
-  root, so it belongs in `.devcontainer/Dockerfile`, not in a session.
+  `RuntimeError` naming the missing `7z` tool. It is a project dependency,
+  declared in `.devcontainer/Dockerfile`. Installing it needs root, so a
+  container that lacks it is a human step, not something to fix in a session.
 - **An environment matching `uv.lock`** (pandas 2.3.x, pyarrow 22.x). A venv
   carrying pandas 3.x / pyarrow 26.x fails three tests in `test_csv.py` and one
   in `test_ndjson.py` with `pyarrow.lib.ArrowInvalid: Could not convert
@@ -29,6 +30,13 @@ as yours.
 
 `compile_and_test.sh` is for Snellius only. It opens with `module load`, which
 does not exist in the devcontainer, so it exits on its first line here.
+
+**The running container is not built from this repository.** The developer uses
+a local devcontainer that is not checked in, so `.devcontainer/` here is the
+declared, portable environment rather than a description of the live one. Check
+what is actually on PATH instead of inferring it from that file, and do not add
+agent tooling to it — see
+[`docs/agents/contributing-upstream.md`](docs/agents/contributing-upstream.md).
 
 ## Constraint
 

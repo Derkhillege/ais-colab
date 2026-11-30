@@ -22,6 +22,14 @@ gh auth status
 Unauthenticated `gh`, or no `gh` on PATH, is a human step: say so and stop,
 rather than falling back to writing issues as files.
 
+`gh` is **agent tooling, not a project dependency**. It exists so that agents
+can reach this tracker; the tool itself never calls it. So it is supplied by the
+developer's local devcontainer, which is not in this repository, and it is
+absent from `.devcontainer/Dockerfile` on purpose. Asking for it to be added
+there is the wrong request — see
+[`contributing-upstream.md`](./contributing-upstream.md) for the rule and
+[ADR-0004](../adr/0004-the-tool-runs-without-an-llm-service.md) for why.
+
 Set the default repo once per machine so no command below needs `--repo`:
 
 ```bash

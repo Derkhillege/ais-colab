@@ -25,6 +25,24 @@ Stays on the fork, because it configures agents rather than the tool:
 
 - `AGENTS.md`, `docs/agents/`, `.claude/`, `.scratch/`
 
+## Dependencies follow the same test
+
+Ask who needs it, not who installed it:
+
+- **The tool needs it** — it is a project dependency. Declare it in
+  `pyproject.toml` or `.devcontainer/Dockerfile`, and let it go upstream.
+  `p7zip-full` is one: `src/ais_shader/preprocessing.py` needs the `7z` tool to
+  read encrypted archives, and `tests/test_encrypted_zip.py` fails without it.
+- **Only an agent needs it** — it is not a project dependency, whatever it is
+  convenient to install. `gh` is one: the issue tracker runs on it, the tool
+  never calls it. It belongs in the developer's local devcontainer, which is
+  outside this repository.
+
+The repository's own `.devcontainer/` is the declared, portable environment and
+travels upstream, so anything added there is a claim that the software needs it.
+The developer runs a local devcontainer that is not in this repository, which is
+where agent tooling goes.
+
 ## Procedure
 
 Start from upstream, so no fork history rides along:

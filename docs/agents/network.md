@@ -11,10 +11,12 @@ host.** This was tried in November 2026 and cost a session restart —
 the fix is a whitelist change outside this repo, which is a human step. Say so
 and stop.
 
-A **Dockerfile change is the opposite case**: adding a package to
-`.devcontainer/Dockerfile` does need a rebuild to take effect. Egress is host
-policy; installed software is image content. Only the first is beyond a
-rebuild's reach.
+**Installed software is the opposite case**: egress is host policy, while a
+missing package is image content, and only the first is beyond a rebuild's
+reach. Note though that the live container is built from the developer's local
+devcontainer rather than from `.devcontainer/` here, so editing the checked-in
+Dockerfile declares a dependency without installing anything. Either way, both
+are human steps.
 
 ## Hosts this project needs
 
