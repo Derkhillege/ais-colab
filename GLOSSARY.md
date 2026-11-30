@@ -73,12 +73,25 @@ _Avoid_: filling, emptying, equalising
 
 ## Duration measures
 
-These five quantities form a decomposition: passing duration = waiting duration
-+ lay-by duration + locking duration. The decomposition is from Richtlijnen
-Vaarwegen 2020 §4.2.2, which inherits it from SIVAK, Rijkswaterstaat's lock
-simulation program. Each measurement method operationalises these differently —
-see *Measurement methods* below — so a bare duration name is ambiguous unless
-the method is stated with it.
+Six quantities are defined below. Four are primitive and two are composed, so
+the count of entries is not the count of terms in the decomposition. The
+decomposition that closes is:
+
+> passing duration = waiting duration + lay-by duration + locking duration
+
+**Total waiting duration** is composed (waiting + lay-by). **Operating
+duration** is a sub-interval of locking duration. Neither is a term in the
+equation above, and neither is a further quantity to measure independently.
+
+Any interval that falls outside these boundaries is a **residual**: name it as
+one and report it separately. A residual is never folded into one of the
+quantities below, because that hides proxy bias the quantity is then read as
+including (see ADR-0002).
+
+The decomposition is from Richtlijnen Vaarwegen 2020 §4.2.2, which inherits it
+from SIVAK, Rijkswaterstaat's lock simulation program. Each measurement method
+operationalises these differently — see *Measurement methods* below — so a bare
+duration name is ambiguous unless the method is stated with it.
 
 **Passing duration**:
 The total time a vessel needs to get past a lock. Dutch: _passeertijd_.

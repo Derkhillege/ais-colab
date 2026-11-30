@@ -16,9 +16,7 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 ```
 /
 ├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-two-layer-reference-frame-for-lock-kpis.md
-│   └── 0002-evaluate-lock-kpis-by-verdict-ambiguity.md
+├── docs/adr/          # NNNN-<slug>.md, numbered from 0001
 └── src/
     └── ais_shader/
 ```

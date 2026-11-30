@@ -2,16 +2,66 @@
 
 Guidance for coding agents working in this repository.
 
+## Tests
+
+```bash
+uv run pytest tests/
+```
+
+**The suite is green when the environment is right.** No test in this repo
+fails for a reason in this repo. Two conditions:
+
+- **`p7zip` on PATH**, or the two `test_encrypted_zip.py` tests fail with a
+  `RuntimeError` naming the missing `7z` tool. `apt install p7zip-full` needs
+  root, so it belongs in `.devcontainer/Dockerfile`, not in a session.
+- **An environment matching `uv.lock`** (pandas 2.3.x, pyarrow 22.x). A venv
+  carrying pandas 3.x / pyarrow 26.x fails three tests in `test_csv.py` and one
+  in `test_ndjson.py` with `pyarrow.lib.ArrowInvalid: Could not convert
+  <object object ...>`. That is dependency drift, not a bug. Check with:
+
+```bash
+uv run python -c "import pandas, pyarrow; print(pandas.__version__, pyarrow.__version__)"
+```
+
+Measured on a lock-matching venv without `p7zip`: **228 passed, 2 failed, 4
+xfailed**, the two failures being the `7z` ones above. Treat any other failure
+as yours.
+
+`compile_and_test.sh` is for Snellius only. It opens with `module load`, which
+does not exist in the devcontainer, so it exits on its first line here.
+
+## Constraint
+
+The tool runs without an LLM service — no model dependency, no model call in
+any code path. See
+[`docs/adr/0004-the-tool-runs-without-an-llm-service.md`](docs/adr/0004-the-tool-runs-without-an-llm-service.md).
+
 ## Agent skills
 
 ### Issue tracker
 
-Issues and specs live as markdown files under `.scratch/<feature-slug>/` in this repo. See `docs/agents/issue-tracker.md`.
+Issues are GitHub issues on `Derkhillege/ais-colab` (`origin`). Specs stay
+local and untracked under `.scratch/<feature-slug>/`. See
+[`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md).
 
 ### Triage labels
 
-The five canonical triage roles, under their default names, recorded as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+The five canonical triage roles, as real GitHub labels. See
+[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md).
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See
+[`docs/agents/domain.md`](docs/agents/domain.md).
+
+## Contributing upstream
+
+`upstream` is `TUDelft-CITG/ais-colab`, and what reaches it carries no LLM
+provenance. See
+[`docs/agents/contributing-upstream.md`](docs/agents/contributing-upstream.md).
+
+## Network
+
+A blocked host is a human step, not a container rebuild. Required hosts and how
+to tell a block from a rate limit:
+[`docs/agents/network.md`](docs/agents/network.md).

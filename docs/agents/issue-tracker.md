@@ -1,30 +1,93 @@
-# Issue tracker: Local Markdown
+# Issue tracker: GitHub
 
-Issues and specs for this repo live as markdown files in `.scratch/`.
+Issues live as GitHub issues on **`Derkhillege/ais-colab`**, the `origin` remote.
+That repository is a fork of `TUDelft-CITG/ais-colab`, which is `upstream`.
 
-## Conventions
+Open issues on the fork. Upstream carries code, not our tickets — see
+[`contributing-upstream.md`](./contributing-upstream.md) for what reaches it and
+in what form.
 
-- One feature per directory: `.scratch/<feature-slug>/`
-- The spec is `.scratch/<feature-slug>/spec.md`
-- Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
-- Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
-- Comments and conversation history append to the bottom of the file under a `## Comments` heading
+**Specs stay local.** A spec is `.scratch/<feature-slug>/spec.md`, untracked and
+on this machine only (`.gitignore` excludes `.scratch/`). GitHub carries the
+tickets a spec produced; the spec itself does not leave the developer machine.
+When a ticket needs spec context, quote the part it needs into the ticket body
+rather than linking a path no reader can open.
 
-## When a skill says "publish to the issue tracker"
+## Precondition
 
-Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
+```bash
+gh auth status
+```
 
-## When a skill says "fetch the relevant ticket"
+Unauthenticated `gh`, or no `gh` on PATH, is a human step: say so and stop,
+rather than falling back to writing issues as files.
 
-Read the file at the referenced path. The user will normally pass the path or the issue number directly.
+Set the default repo once per machine so no command below needs `--repo`:
 
-## Wayfinding operations
+```bash
+gh repo set-default Derkhillege/ais-colab
+```
 
-Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
+## Operations
 
-- **Map**: `.scratch/<effort>/map.md` (the Notes / Decisions-so-far / Fog body).
-- **Child ticket**: `.scratch/<effort>/issues/NN-<slug>.md`, numbered from `01`, with the question in the body. A `Type:` line records the ticket type (`research`/`prototype`/`grilling`/`task`); a `Status:` line records `claimed`/`resolved`.
-- **Blocking**: a `Blocked by: NN, NN` line near the top. A ticket is unblocked when every file it lists is `resolved`.
-- **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
-- **Claim**: set `Status: claimed` and save before any work.
-- **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+**"Publish to the issue tracker"** — opening an issue writes to a repository
+other people can see, so confirm the title and body with the user before the
+call, then:
+
+```bash
+gh issue create --title "<title>" --body-file <path> --label ready-for-agent
+```
+
+**"Fetch the relevant ticket"** — read the body and the full comment history,
+because triage decisions land in comments:
+
+```bash
+gh issue view <N> --comments
+```
+
+**Scan the frontier** — open, unblocked, unclaimed, first by number:
+
+```bash
+gh issue list --label ready-for-agent --state open --json number,title,body
+```
+
+A ticket is unblocked when every issue its `Blocked by:` line names is closed.
+
+**Claim** — assign yourself before any work, so two agents cannot take one
+ticket:
+
+```bash
+gh issue edit <N> --add-assignee @me
+```
+
+**Comment** — conversation history appends as issue comments:
+
+```bash
+gh issue comment <N> --body "<text>"
+```
+
+**Resolve** — close with the answer as the closing comment:
+
+```bash
+gh issue close <N> --comment "<what was done, and where the code landed>"
+```
+
+## Blocking
+
+A `Blocked by: #12, #13` line near the top of the issue body declares the
+edges. Keep it in the body text, so `gh issue view` alone shows the whole graph
+without a second call per issue.
+
+GitHub's native issue dependencies express the same thing in the UI. Adding
+them is a bonus; the body line stays authoritative, because that is what an
+agent reads.
+
+## Triage state
+
+Triage roles are real GitHub labels. See
+[`triage-labels.md`](./triage-labels.md) for the five strings and for the
+one-time `gh label create` commands that make them exist.
+
+```bash
+gh issue edit <N> --remove-label needs-triage --add-label ready-for-agent
+```

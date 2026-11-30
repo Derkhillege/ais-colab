@@ -6,7 +6,22 @@ Findings from the EuRIS NetworkData bulk export for the Netherlands,
 [ADR-0002](./adr/0002-evaluate-lock-kpis-by-verdict-ambiguity.md). Source and
 licensing in [ATTRIBUTION.md](../ATTRIBUTION.md).
 
-Re-fetch:
+## The export is already on this machine
+
+```
+examples/data/euris/NL_NetworkData_20260224_v2.4.zip
+```
+
+4.0 MB, 12 GeoJSON members, md5 `f1a2229ab537eafdd56dd58ff49c4228`. Reach for
+this copy first. `examples/data/*` is gitignored, so it is present on the
+developer machine and absent from every clone.
+
+Getting it cost a host whitelist change (see
+[`agents/network.md`](./agents/network.md)), so re-fetching is not a
+cheap fallback: `www.eurisportal.eu` is blocked by default, and the Feb 2026
+file will eventually rotate out of the published series.
+
+Re-fetch, once the host is reachable:
 
 ```bash
 curl -s 'https://www.eurisportal.eu/AWFImportData/api/ExportFile/GetFiles?countryCode=NL'
