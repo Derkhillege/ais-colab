@@ -7,6 +7,27 @@ Open issues on the fork. Upstream carries code, not our tickets — see
 [`contributing-upstream.md`](./contributing-upstream.md) for what reaches it and
 in what form.
 
+## Upstream issues are input, never a destination
+
+`TUDelft-CITG/ais-colab` has its own issue tracker, shared with the project's
+other maintainers, and **our access to it is `pull` only**. No label, assignee
+or state change is possible there, so the triage workflow below cannot run on
+it. Verify rather than assume:
+
+```bash
+gh api repos/TUDelft-CITG/ais-colab --jq .permissions
+```
+
+Read upstream issues as **input**. When one warrants work, triage it into a
+fork ticket that names it (`Upstream: TUDelft-CITG/ais-colab#24`), and do the
+work against that ticket. Write nothing upstream — not a label, not a comment —
+because that tracker is a conversation among maintainers and agent traffic in it
+is exactly what [ADR-0004](../adr/0004-the-tool-runs-without-an-llm-service.md)
+keeps out of the upstream project.
+
+An upstream issue the maintainers opened is a raw report rather than an
+agent-ready ticket, so it goes through `/triage` before `/implement` sees it.
+
 **Specs stay local.** A spec is `.scratch/<feature-slug>/spec.md`, untracked and
 on this machine only (`.gitignore` excludes `.scratch/`). GitHub carries the
 tickets a spec produced; the spec itself does not leave the developer machine.
