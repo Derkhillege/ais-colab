@@ -28,11 +28,14 @@ keeps out of the upstream project.
 An upstream issue the maintainers opened is a raw report rather than an
 agent-ready ticket, so it goes through `/triage` before `/implement` sees it.
 
-**Specs stay local.** A spec is `.scratch/<feature-slug>/spec.md`, untracked and
-on this machine only (`.gitignore` excludes `.scratch/`). GitHub carries the
-tickets a spec produced; the spec itself does not leave the developer machine.
-When a ticket needs spec context, quote the part it needs into the ticket body
-rather than linking a path no reader can open.
+**GitHub is the single source of truth.** A spec is an issue, and the tickets it
+produced are that issue's **sub-issues**. Nothing about a feature's intent or
+state lives on the developer machine: `.scratch/` is gone, and `.gitignore`
+still excludes it so it cannot quietly come back.
+
+The worked example is
+[#16](https://github.com/Derkhillege/ais-colab/issues/16), the lock KPI
+evaluation spec, with its fifteen tickets as sub-issues.
 
 ## Precondition
 
@@ -66,6 +69,19 @@ call, then:
 ```bash
 gh issue create --title "<title>" --body-file <path> --label ready-for-agent
 ```
+
+**Publish a spec** — the spec is one issue, and each ticket becomes a sub-issue
+of it, so a reader lands on the spec and finds the whole task graph beneath it.
+`sub_issue_id` is the sub-issue's **database id**, not its number:
+
+```bash
+gh issue create --title "Spec: <name>" --body-file spec.md          # -> parent
+id=$(gh api repos/{owner}/{repo}/issues/<child> --jq .id)
+gh api -X POST repos/{owner}/{repo}/issues/<parent>/sub_issues -F sub_issue_id=$id
+```
+
+Create the parent first, then the children in spec order, so the sub-issue list
+reads in the order the spec declares them.
 
 **"Fetch the relevant ticket"** — read the body and the full comment history,
 because triage decisions land in comments:
@@ -110,6 +126,10 @@ without a second call per issue.
 GitHub's native issue dependencies express the same thing in the UI. Adding
 them is a bonus; the body line stays authoritative, because that is what an
 agent reads.
+
+**Blocking is not parentage.** A `Blocked by:` line is an edge between siblings
+and decides what may be worked next; the sub-issue link says which spec a ticket
+belongs to. A ticket has one parent and any number of blockers.
 
 ## Triage state
 

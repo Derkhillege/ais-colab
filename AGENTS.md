@@ -48,9 +48,10 @@ any code path. See
 
 ### Issue tracker
 
-Issues are GitHub issues on `Derkhillege/ais-colab` (`origin`). Upstream's
-tracker is read-only input, never a destination. Specs stay local and untracked
-under `.scratch/<feature-slug>/`. See
+GitHub is the single source of truth: issues on `Derkhillege/ais-colab`
+(`origin`), where a spec is an issue and its tickets are that issue's
+sub-issues. Nothing about intent or state lives on the developer machine.
+Upstream's tracker is read-only input, never a destination. See
 [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md).
 
 ### Triage labels
