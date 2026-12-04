@@ -1,34 +1,57 @@
 #!/usr/bin/env python3
 """
-detect_euris_volkerak_lock_events.py
+detect_euris_lock_events.py
 
-Detects lock chamber events (chamber entry, exit, lock dwell / lockage cycle,
-and chamber occupancy) at Volkeraksluizen using European River Information Services
-(EURIS) AIS data and Rijkswaterstaat FIS VNDS lock chamber geometries (sluiskolk_v,
-MapServer layer 65).
-Exports results as standardized GeoParquet (with explicit EPSG code).
+Detects lock chamber events -- chamber entry, exit, lock dwell / lockage cycle,
+and chamber occupancy -- at *any* lock complex, from European River Information
+Services (EURIS) AIS data and Rijkswaterstaat FIS VNDS lock chamber geometries
+(sluiskolk_v, MapServer layer 65). Exports results as standardized GeoParquet
+(with explicit EPSG code).
 
-Lock Chambers at Volkeraksluizen:
-- Westkolk Volkeraksluizen (ID: 28, ISRS: 9065213)
-- Oostkolk Volkeraksluizen (ID: 29, ISRS: 9065215)
-- Middenkolk Volkeraksluizen (ID: 134, ISRS: 9065214)
-- Sluiskolk Jachtensluis Volkeraksluizen (ID: 96, ISRS: 24942673)
+Nothing here is specific to one lock. The chambers are whichever ones the RWS
+layer publishes inside the *study area*, and the study area comes from one of
+three sources, in this order of precedence:
+
+  1. ``--area-file``, a polygon (GeoJSON, GeoPackage, ...) whose bounds are used;
+  2. ``--bbox MINLON MINLAT MAXLON MAXLAT``, given literally;
+  3. the extent of the AIS input itself, padded by ``--area-padding-m``.
+
+Source 3 is what makes a lock the repo holds no polygon for runnable with no
+extra files: point the script at that lock's AIS data and the chambers under
+the data are the chambers reported.
+
+Vocabulary follows GLOSSARY.md: a *lock complex* is the whole structure at one
+location, a *lock chamber* is one basin within it. This script reports per
+chamber, because RWS sluiskolk_v is a chamber layer.
 
 Usage:
-  uv run python examples/detect_euris_volkerak_lock_events.py --input-file examples/data/euris_crawl_20260925_115942.geoparquet
+  # Volkeraksluizen, from the study area polygon kept in the repo
+  uv run python examples/detect_euris_lock_events.py \
+      --input-file examples/data/euris_crawl_20260925_115942.geoparquet \
+      --area-file examples/data/volkerak.geojson --area-name volkerak
+
+  # Sluis Eefde, with the study area taken from the AIS data itself
+  uv run python examples/detect_euris_lock_events.py \
+      --input-file examples/data/eefde.geoparquet --area-name eefde
+
+  # a directory of hive-partitioned parquet parts is accepted too
+  uv run python examples/detect_euris_lock_events.py \
+      --input-file examples/data/area=volkerak --area-name volkerak
 """
 
 from __future__ import annotations
 
 import logging
+import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import click
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, box
 from tabulate import tabulate
 
 from ais_shader.events import detect_polygon_entry_exit, extract_stationary_vessels
@@ -39,12 +62,21 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
-logger = logging.getLogger("detect_volkerak_lock_events")
+logger = logging.getLogger("detect_euris_lock_events")
 
-DEFAULT_VOLKERAK_GEOJSON = Path("examples/data/volkerak.geojson")
-DEFAULT_LOCK_CHAMBERS_FILE = Path("examples/data/volkerak_sluiskolken.geoparquet")
-DEFAULT_OUTPUT_PARQUET = Path("examples/data/volkerak_lock_events.geoparquet")
+DEFAULT_OUTPUT_DIR = Path("examples/data")
 DEFAULT_METRIC_CRS = "EPSG:28992"  # Amersfoort / RD New
+DEFAULT_AREA_PADDING_M = 500.0
+
+# The column on an RWS sluiskolk_v chamber carrying the chamber's own name.
+# Another chamber source spells it differently -- EuRIS chamber areas use
+# `ObjectName` (ais_shader.lock_reference.CHAMBER_NAME_COL) -- which is why this
+# is an option rather than a constant the code reads directly.
+DEFAULT_CHAMBER_NAME_COL = "name"
+
+# Chamber attributes carried onto an occupancy row when the chamber layer
+# publishes them. An absent one is simply not reported.
+CHAMBER_METADATA_COLS = ("objectid", "isrsid", "length", "width")
 
 
 def classify_vessel_group(shiptype: any) -> str:
@@ -52,13 +84,158 @@ def classify_vessel_group(shiptype: any) -> str:
     return get_vessel_group(shiptype, {})
 
 
+def slugify_area_name(raw: str) -> str:
+    """A filename-safe lowercase slug, for naming one area's cache and outputs."""
+    slug = re.sub(r"[^0-9a-zA-Z]+", "_", str(raw)).strip("_").lower()
+    return slug or "study_area"
+
+
+@dataclass(frozen=True)
+class StudyArea:
+    """
+    The window lock chambers are looked up in, and where that window came from.
+
+    `source` is carried so the run can state which of the three sources decided
+    the window: which chambers turn up -- or that none do -- is a fact about the
+    window as much as about the lock, and the two are only told apart when the
+    window is reported next to the result.
+    """
+
+    name: str
+    bbox_4326: Tuple[float, float, float, float]
+    source: str
+
+    @property
+    def slug(self) -> str:
+        return slugify_area_name(self.name)
+
+
+def padded_bounds_4326(
+    gdf_4326: gpd.GeoDataFrame,
+    pad_m: float,
+    metric_crs: str = DEFAULT_METRIC_CRS,
+) -> Tuple[float, float, float, float]:
+    """
+    The extent of `gdf_4326`, grown by `pad_m` metres on every side.
+
+    The padding is applied in a metric CRS and only then converted back to
+    degrees, so it is the same distance north and east rather than the same
+    number of degrees.
+    """
+    if gdf_4326.empty:
+        raise ValueError("cannot derive a study area from an empty AIS dataset")
+    minx, miny, maxx, maxy = gdf_4326.to_crs(metric_crs).total_bounds
+    padded = box(minx - pad_m, miny - pad_m, maxx + pad_m, maxy + pad_m)
+    back = gpd.GeoSeries([padded], crs=metric_crs).to_crs("EPSG:4326")
+    return tuple(float(v) for v in back.total_bounds)
+
+
+def resolve_study_area(
+    points_4326: gpd.GeoDataFrame,
+    area_file: Optional[Path] = None,
+    bbox: Optional[Tuple[float, float, float, float]] = None,
+    area_name: Optional[str] = None,
+    fallback_name: str = "study_area",
+    pad_m: float = DEFAULT_AREA_PADDING_M,
+    metric_crs: str = DEFAULT_METRIC_CRS,
+) -> StudyArea:
+    """
+    The study area to look lock chambers up in: a polygon, a bbox, or the data.
+
+    Giving both a polygon and a bbox raises. A study area has one source, and
+    silently preferring one of two explicitly stated windows would make the
+    chambers found depend on an invisible precedence rule.
+    """
+    if area_file is not None and bbox is not None:
+        raise click.UsageError(
+            "--area-file and --bbox were both given; a study area has one source. "
+            "Pass the polygon, or the bbox, or neither to use the AIS extent."
+        )
+
+    if area_file is not None:
+        gdf_area = gpd.read_file(area_file)
+        if gdf_area.empty:
+            raise click.ClickException(
+                f"study area file {area_file} holds no features, so it defines no window."
+            )
+        if gdf_area.crs is None:
+            gdf_area = gdf_area.set_crs("EPSG:4326")
+        bounds = gdf_area.to_crs("EPSG:4326").total_bounds
+        return StudyArea(
+            name=area_name or area_file.stem,
+            bbox_4326=tuple(float(v) for v in bounds),
+            source=f"study area polygon {area_file}",
+        )
+
+    if bbox is not None:
+        minx, miny, maxx, maxy = (float(v) for v in bbox)
+        if minx >= maxx or miny >= maxy:
+            raise click.UsageError(
+                f"--bbox {minx} {miny} {maxx} {maxy} is empty; expected "
+                "MINLON MINLAT MAXLON MAXLAT in EPSG:4326."
+            )
+        return StudyArea(
+            name=area_name or fallback_name,
+            bbox_4326=(minx, miny, maxx, maxy),
+            source="--bbox",
+        )
+
+    return StudyArea(
+        name=area_name or fallback_name,
+        bbox_4326=padded_bounds_4326(points_4326, pad_m, metric_crs),
+        source=f"extent of the AIS input, padded by {pad_m:.0f} m",
+    )
+
+
+def load_ais_points(input_file: Path) -> gpd.GeoDataFrame:
+    """
+    AIS point fixes from a parquet file, a directory of parquet parts, or any
+    other format GeoPandas reads.
+
+    A directory is read whole, hive-partitioned layouts such as
+    `area=.../year=.../month=.../day=...` included, because that is the layout
+    this toolchain writes.
+    """
+    if input_file.is_dir():
+        parts = sorted(input_file.rglob("*.parquet"))
+        if not parts:
+            raise click.ClickException(
+                f"no .parquet parts found under {input_file}; pass a parquet file, or a "
+                "directory holding parquet parts."
+            )
+        logger.info(f"Reading {len(parts):,} parquet part file(s) under {input_file}...")
+        frames = [gpd.read_parquet(p) for p in parts]
+        crs = next((f.crs for f in frames if f.crs is not None), None)
+        gdf = gpd.GeoDataFrame(
+            pd.concat(frames, ignore_index=True), geometry="geometry", crs=crs
+        )
+    elif input_file.suffix in {".geoparquet", ".parquet"}:
+        gdf = gpd.read_parquet(input_file)
+    else:
+        gdf = gpd.read_file(input_file)
+
+    if gdf.empty:
+        raise click.ClickException(f"AIS input {input_file} holds no point fixes.")
+    if gdf.crs is None:
+        gdf = gdf.set_crs("EPSG:4326")
+    return gdf.to_crs("EPSG:4326")
+
+
 def load_or_fetch_lock_chambers(
     lock_file: Path,
-    volkerak_bbox: Tuple[float, float, float, float],
+    bbox_4326: Tuple[float, float, float, float],
     metric_crs: str = DEFAULT_METRIC_CRS,
+    refresh: bool = False,
 ) -> gpd.GeoDataFrame:
-    """Load lock chamber geometries from GeoParquet or fetch live from RWS MapServer layer 65."""
-    if lock_file.exists():
+    """
+    Lock chamber geometries, from a cached GeoParquet or fetched live from the
+    RWS MapServer sluiskolk_v layer for `bbox_4326` and then cached.
+
+    The cache path is derived from the study area by the caller, so a cached
+    file is only ever reused for the area it was fetched for; `refresh`
+    re-fetches over an existing one.
+    """
+    if lock_file.exists() and not refresh:
         logger.info(f"Loading lock chambers from cached file: {lock_file}")
         if lock_file.suffix in {".geoparquet", ".parquet"}:
             gdf = gpd.read_parquet(lock_file)
@@ -66,9 +243,9 @@ def load_or_fetch_lock_chambers(
             gdf = gpd.read_file(lock_file)
     else:
         logger.info(
-            f"Querying RWS MapServer Layer 65 (sluiskolk_v) for Volkerak bbox: {volkerak_bbox}"
+            f"Querying RWS MapServer Layer 65 (sluiskolk_v) for bbox: {bbox_4326}"
         )
-        gdf = fetch_rws_lock_chambers(bbox=volkerak_bbox, out_crs="EPSG:4326")
+        gdf = fetch_rws_lock_chambers(bbox=bbox_4326, out_crs="EPSG:4326")
         lock_file.parent.mkdir(parents=True, exist_ok=True)
         gdf.to_parquet(lock_file)
         logger.info(f"Cached {len(gdf)} lock chambers to {lock_file}")
@@ -249,9 +426,36 @@ def make_trajectories_from_points(
     return gpd.GeoDataFrame(pd.DataFrame(records), geometry=geoms, crs=metric_crs)
 
 
+def chamber_join_frame(
+    locks_metric: gpd.GeoDataFrame,
+    chamber_name_col: str = DEFAULT_CHAMBER_NAME_COL,
+) -> gpd.GeoDataFrame:
+    """
+    The chamber columns to carry into a spatial join, each prefixed `chamber_`.
+
+    Prefixing is what keeps a chamber's own `length` and `width` distinguishable
+    from the vessel's: `gpd.sjoin` otherwise suffixes whichever names the two
+    frames share, so the result would depend on which attributes a given chamber
+    layer happens to publish. Only the columns actually present are taken.
+    """
+    if chamber_name_col not in locks_metric.columns:
+        raise click.ClickException(
+            f"lock chamber layer has no column {chamber_name_col!r} to name chambers by; "
+            f"pass --chamber-name-col. Available: {sorted(locks_metric.columns)}"
+        )
+    keep = [chamber_name_col] + [
+        c
+        for c in CHAMBER_METADATA_COLS
+        if c in locks_metric.columns and c != chamber_name_col
+    ]
+    renamed = {c: f"chamber_{c}" for c in keep}
+    return locks_metric[keep + ["geometry"]].rename(columns=renamed)
+
+
 def detect_chamber_occupancy(
     pts_metric: gpd.GeoDataFrame,
     locks_metric: gpd.GeoDataFrame,
+    chamber_name_col: str = DEFAULT_CHAMBER_NAME_COL,
 ) -> gpd.GeoDataFrame:
     """Identify vessels currently inside lock chambers with latest status and speed."""
     vessel_col = "mmsi" if "mmsi" in pts_metric.columns else "MMSI"
@@ -259,8 +463,9 @@ def detect_chamber_occupancy(
         "base_date_time" if "base_date_time" in pts_metric.columns else "timestamp"
     )
 
-    cols = ["name", "objectid", "isrsid", "length", "width", "geometry"]
-    joined = gpd.sjoin(pts_metric, locks_metric[cols], predicate="within")
+    chambers = chamber_join_frame(locks_metric, chamber_name_col)
+    name_col = f"chamber_{chamber_name_col}"
+    joined = gpd.sjoin(pts_metric, chambers, predicate="within")
     if joined.empty:
         return gpd.GeoDataFrame(
             columns=[
@@ -280,7 +485,7 @@ def detect_chamber_occupancy(
 
     records = []
     geoms = []
-    for (mmsi, chamber_name), grp in joined.groupby([vessel_col, "name"]):
+    for (mmsi, chamber_name), grp in joined.groupby([vessel_col, name_col]):
         latest = grp.sort_values(by=time_col).iloc[-1]
         mean_sog = float(grp["sog"].mean()) if "sog" in grp.columns else 0.0
         dwell_seconds = (grp[time_col].max() - grp[time_col].min()).total_seconds()
@@ -290,10 +495,10 @@ def detect_chamber_occupancy(
             {
                 "MMSI": str(mmsi),
                 "chamber_name": chamber_name,
-                "chamber_id": latest.get("objectid"),
-                "isrsid": latest.get("isrsid"),
-                "chamber_length": latest.get("length_right"),
-                "chamber_width": latest.get("width_right"),
+                "chamber_id": latest.get("chamber_objectid"),
+                "isrsid": latest.get("chamber_isrsid"),
+                "chamber_length": latest.get("chamber_length"),
+                "chamber_width": latest.get("chamber_width"),
                 "vessel_length": latest.get("length"),
                 "vessel_beam": latest.get("beam"),
                 "to_bow": latest.get("to_bow"),
@@ -314,82 +519,160 @@ def detect_chamber_occupancy(
     return gpd.GeoDataFrame(pd.DataFrame(records), geometry=geoms, crs=pts_metric.crs)
 
 
+def _fmt_metres(value: any) -> str:
+    """A chamber dimension as metres, or a dash when the layer does not publish it."""
+    try:
+        if value is None or pd.isna(value):
+            return "-"
+        return f"{float(value):.1f} m"
+    except (TypeError, ValueError):
+        return "-"
+
+
 @click.command()
 @click.option(
     "--input-file",
     type=click.Path(exists=True, path_type=Path),
     required=True,
-    help="Input EURIS AIS points dataset (.geoparquet).",
+    help="Input EURIS AIS points dataset: a .geoparquet/.parquet file, a directory of "
+    "parquet parts, or any other format GeoPandas reads.",
 )
 @click.option(
-    "--volkerak-file",
+    "--area-file",
     type=click.Path(exists=True, path_type=Path),
-    default=DEFAULT_VOLKERAK_GEOJSON,
-    help="Path to Volkerak study area GeoJSON polygon.",
+    default=None,
+    help="Study area polygon (GeoJSON, GeoPackage, ...). Its bounds decide which lock "
+    "chambers are looked up. Omit to use --bbox, or the AIS extent.",
+)
+@click.option(
+    "--bbox",
+    nargs=4,
+    type=float,
+    default=None,
+    help="Study area as MINLON MINLAT MAXLON MAXLAT in EPSG:4326, instead of --area-file.",
+)
+@click.option(
+    "--area-name",
+    default=None,
+    help="Name for the study area, used in the report and to name the default cache and "
+    "output files. Defaults to the --area-file stem, else the input file stem.",
+)
+@click.option(
+    "--area-padding-m",
+    type=float,
+    default=DEFAULT_AREA_PADDING_M,
+    show_default=True,
+    help="Padding applied when the study area is derived from the AIS extent.",
 )
 @click.option(
     "--lock-chambers-file",
     type=click.Path(path_type=Path),
-    default=DEFAULT_LOCK_CHAMBERS_FILE,
-    help="Path to lock chamber polygons GeoParquet (cached or live queried).",
+    default=None,
+    help="Lock chamber polygons GeoParquet, cached or live queried. "
+    "Defaults to examples/data/<area>_lock_chambers.geoparquet.",
+)
+@click.option(
+    "--refresh-chambers",
+    is_flag=True,
+    default=False,
+    help="Re-query the RWS chamber layer even when the cache file already exists.",
+)
+@click.option(
+    "--chamber-name-col",
+    default=DEFAULT_CHAMBER_NAME_COL,
+    show_default=True,
+    help="Column naming each chamber in the chamber layer (EuRIS chamber areas use "
+    "'ObjectName').",
+)
+@click.option(
+    "--metric-crs",
+    default=DEFAULT_METRIC_CRS,
+    show_default=True,
+    help="Projected CRS the geometry work and the outputs are in.",
 )
 @click.option(
     "--output-parquet",
     type=click.Path(path_type=Path),
-    default=DEFAULT_OUTPUT_PARQUET,
-    help="Path to output lock events GeoParquet (.geoparquet).",
+    default=None,
+    help="Output lock events GeoParquet (.geoparquet). "
+    "Defaults to examples/data/<area>_lock_events.geoparquet.",
 )
 @click.option(
     "--merge-gap-minutes",
     type=float,
     default=5.0,
+    show_default=True,
     help="Merge gap in minutes for brief entry/exit jitter inside lock chambers.",
 )
 def cli(
     input_file: Path,
-    volkerak_file: Path,
-    lock_chambers_file: Path,
-    output_parquet: Path,
+    area_file: Optional[Path],
+    bbox: Optional[Tuple[float, float, float, float]],
+    area_name: Optional[str],
+    area_padding_m: float,
+    lock_chambers_file: Optional[Path],
+    refresh_chambers: bool,
+    chamber_name_col: str,
+    metric_crs: str,
+    output_parquet: Optional[Path],
     merge_gap_minutes: float,
 ):
-    """Detect lock chamber events and chamber occupancy at Volkeraksluizen to GeoParquet."""
+    """Detect lock chamber events and chamber occupancy at any lock, to GeoParquet."""
     logger.info("=" * 80)
-    logger.info("EURIS Volkerak Lock Events Detection Pipeline")
+    logger.info("EURIS Lock Events Detection Pipeline")
     logger.info("=" * 80)
 
-    # 1. Load Volkerak study area polygon
-    logger.info(f"Loading Volkerak study area polygon from {volkerak_file}...")
-    gdf_study = gpd.read_file(volkerak_file)
-    minx, miny, maxx, maxy = gdf_study.total_bounds
-    bbox_4326 = (float(minx), float(miny), float(maxx), float(maxy))
-    logger.info(
-        f"Volkerak Bounding Box (EPSG:4326): Lon [{bbox_4326[0]:.4f}, {bbox_4326[2]:.4f}], Lat [{bbox_4326[1]:.4f}, {bbox_4326[3]:.4f}]"
-    )
+    # click gives an unset multi-value option as an empty tuple, not None.
+    bbox = tuple(bbox) if bbox else None
 
-    # 2. Load Lock Chambers
-    lock_chambers_metric = load_or_fetch_lock_chambers(
-        lock_chambers_file, bbox_4326, metric_crs=DEFAULT_METRIC_CRS
-    )
-    logger.info(
-        f"Loaded {len(lock_chambers_metric)} lock chambers at Volkeraksluizen (CRS: {lock_chambers_metric.crs})."
-    )
-
-    # 3. Load AIS Points
+    # 1. Load AIS Points -- first, because the study area may be derived from them
     logger.info(f"Loading AIS point fixes from {input_file}...")
-    if input_file.suffix in {".geoparquet", ".parquet"}:
-        gdf_raw = gpd.read_parquet(input_file)
-    else:
-        gdf_raw = gpd.read_file(input_file)
+    gdf_raw = load_ais_points(input_file)
 
-    if gdf_raw.crs is None:
-        gdf_raw = gdf_raw.set_crs("EPSG:4326")
+    # 2. Resolve the study area and the paths named after it
+    area = resolve_study_area(
+        gdf_raw,
+        area_file=area_file,
+        bbox=bbox,
+        area_name=area_name,
+        fallback_name=input_file.stem,
+        pad_m=area_padding_m,
+        metric_crs=metric_crs,
+    )
+    minx, miny, maxx, maxy = area.bbox_4326
+    logger.info(f"Study area {area.name!r} from {area.source}")
+    logger.info(
+        f"Study area bounding box (EPSG:4326): Lon [{minx:.4f}, {maxx:.4f}], "
+        f"Lat [{miny:.4f}, {maxy:.4f}]"
+    )
+
+    if lock_chambers_file is None:
+        lock_chambers_file = DEFAULT_OUTPUT_DIR / f"{area.slug}_lock_chambers.geoparquet"
+    if output_parquet is None:
+        output_parquet = DEFAULT_OUTPUT_DIR / f"{area.slug}_lock_events.geoparquet"
+
+    # 3. Load Lock Chambers
+    lock_chambers_metric = load_or_fetch_lock_chambers(
+        lock_chambers_file,
+        area.bbox_4326,
+        metric_crs=metric_crs,
+        refresh=refresh_chambers,
+    )
+    if lock_chambers_metric.empty:
+        raise click.ClickException(
+            f"the RWS chamber layer publishes no lock chamber inside study area "
+            f"{area.name!r} ({area.source}): bbox {area.bbox_4326}. With no chamber "
+            "there is no lock event to detect -- widen the area, or check the bbox."
+        )
+    logger.info(
+        f"Loaded {len(lock_chambers_metric)} lock chamber(s) in {area.name} "
+        f"(CRS: {lock_chambers_metric.crs})."
+    )
 
     # 4. Build Segments and Trajectories
-    pts_metric, segs_metric = make_segments_from_points(
-        gdf_raw, metric_crs=DEFAULT_METRIC_CRS
-    )
+    pts_metric, segs_metric = make_segments_from_points(gdf_raw, metric_crs=metric_crs)
     trajectories_metric = make_trajectories_from_points(
-        pts_metric, metric_crs=DEFAULT_METRIC_CRS
+        pts_metric, metric_crs=metric_crs
     )
 
     # 5. Detect Lock Chamber Transitions (Entry / Exit)
@@ -399,36 +682,39 @@ def cli(
     lock_events_4326 = detect_polygon_entry_exit(
         segments_gdf=segs_metric,
         polygons_gdf=lock_chambers_metric,
-        polygon_id_col="name",
+        polygon_id_col=chamber_name_col,
         merge_gap_minutes=merge_gap_minutes,
     )
     lock_events_metric = (
-        lock_events_4326.to_crs(DEFAULT_METRIC_CRS)
+        lock_events_4326.to_crs(metric_crs)
         if not lock_events_4326.empty
         else lock_events_4326
     )
 
     # 6. Detect Current Chamber Occupancy (dwell / active vessels)
     logger.info("Detecting lock chamber occupancy and vessel dwell fixes...")
-    occupancy_metric = detect_chamber_occupancy(pts_metric, lock_chambers_metric)
+    occupancy_metric = detect_chamber_occupancy(
+        pts_metric, lock_chambers_metric, chamber_name_col=chamber_name_col
+    )
 
     # 7. Extract Stationary Vessels
     logger.info("Extracting stationary vessels and moored dwell fixes...")
     stationary_metric = extract_stationary_vessels(segs_metric, min_moving_speed=0.5)
 
     # 8. Summary Report
+    heading = f"LOCK CHAMBERS IN STUDY AREA: {area.name.upper()}"
     print("\n" + "=" * 80)
-    print("VOLKERAKSLUIZEN LOCK CHAMBERS SUMMARY")
+    print(heading)
     print("=" * 80)
     chambers_table = []
     for _, ch in lock_chambers_metric.iterrows():
         chambers_table.append(
             [
                 ch.get("objectid"),
-                ch.get("name"),
+                ch.get(chamber_name_col),
                 ch.get("isrsid"),
-                f"{ch.get('length', 0):.1f} m",
-                f"{ch.get('width', 0):.1f} m",
+                _fmt_metres(ch.get("length")),
+                _fmt_metres(ch.get("width")),
             ]
         )
     print(
@@ -488,7 +774,7 @@ def cli(
             evt_table.append(
                 [
                     ev.get("MMSI"),
-                    ev.get("name"),
+                    ev.get(chamber_name_col),
                     ev.get("VesselGroup"),
                     str(entry_t),
                     str(exit_t),
@@ -514,7 +800,7 @@ def cli(
             "No chamber boundary crossing transitions observed in current time window."
         )
 
-    # 9. Save GeoParquet outputs with explicit EPSG:28992 (RD New) CRS
+    # 9. Save GeoParquet outputs with the explicit metric CRS
     output_parquet.parent.mkdir(parents=True, exist_ok=True)
     out_stem = output_parquet.stem.replace(".geoparquet", "")
     out_dir = output_parquet.parent
@@ -548,7 +834,7 @@ def cli(
     )
 
     logger.info("=" * 80)
-    logger.info("EURIS Volkerak Lock Events Detection Completed Successfully!")
+    logger.info(f"EURIS lock events detection for {area.name} completed successfully!")
     logger.info("=" * 80)
 
 
