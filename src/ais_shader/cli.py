@@ -14,7 +14,7 @@ from .postprocessing import run_post_processing
 from .preprocessing import run_preprocessing, run_wkb_conversion, run_ndjson_conversion, run_csv_conversion, run_linestring_generation, run_segment_generation, run_outlier_filtering, normalize_to_epoch
 from .analysis import run_passage_analysis
 from .events import run_line_crossing_detection, run_polygon_entry_exit_detection, run_encounter_detection
-from .data_loader import detect_hive_partitioning
+from .data_loader import hive_read_kwargs
 from .moving_dask.trajectory import trajectorize_dataframe
 
 # Suppress specific, known-noisy warnings that don't indicate real problems
@@ -458,10 +458,14 @@ def compute(input_file, output_file, vessel_id_col, time_col, x_col, y_col, sche
         
     try:
         logger.info(f"Reading input from {input_file}...")
-        read_kwargs = {}
-        partitioning = detect_hive_partitioning(Path(input_file))
-        if partitioning is not None:
-            read_kwargs["dataset"] = {"partitioning": partitioning}
+        # A dataset of non-uniform partition depth is rejected here with a
+        # message naming the offending path. Surface it as a ClickException
+        # like every other bad-input path in this command, rather than letting
+        # it reach the user as a traceback.
+        try:
+            read_kwargs = hive_read_kwargs(Path(input_file))
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
 
         try:
             ddf = dask_geopandas.read_parquet(input_file, **read_kwargs)

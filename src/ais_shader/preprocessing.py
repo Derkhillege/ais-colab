@@ -17,7 +17,7 @@ from dask.distributed import Client
 from shapely.geometry import LineString
 from tqdm.auto import tqdm
 from .archive import is_encrypted_zip, find_zip_password, iter_zip_member_lines
-from .data_loader import detect_hive_partitioning
+from .data_loader import hive_read_kwargs
 from .moving_dask.trajectory import filter_speed_outliers, DEFAULT_OUTLIER_V_MAX, DEFAULT_OUTLIER_D_MIN
 
 logger = logging.getLogger(__name__)
@@ -257,10 +257,7 @@ def run_preprocessing(input_file: Path, output_file: Path, partitions: int, sche
         ddf_geo = dask_geopandas.read_file(input_file, npartitions=partitions if partitions else 4)
     else:
         logger.info("Reading as GeoParquet...")
-        read_kwargs = {"categories": []}
-        partitioning = detect_hive_partitioning(Path(input_file))
-        if partitioning is not None:
-            read_kwargs["dataset"] = {"partitioning": partitioning}
+        read_kwargs = {"categories": [], **hive_read_kwargs(Path(input_file))}
         ddf_geo = dask_geopandas.read_parquet(input_file, gather_spatial_partitions=False, **read_kwargs)
         if partitions:
             ddf_geo = ddf_geo.partitions[:partitions]
