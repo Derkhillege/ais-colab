@@ -20,11 +20,11 @@ This script reports both checks side by side so the weaker one can be read in
 light of the stronger.
 
 Inputs:
-  --occupancy-file  chamber occupancy written by detect_euris_lock_events.py
+  --occupancy-file  chamber occupancy written by detect_lock_events.py
   --register-file   IOL passage register CSV (semicolon separated)
 
 Usage:
-  uv run examples/detect_euris_lock_events.py \
+  uv run examples/detect_lock_events.py \
       --input-file "data/ais/area=volkerak" --area-name volkerak
   uv run examples/compare_lockage_inference.py \
       --occupancy-file examples/data/volkerak_lock_events_chamber_occupancy.geoparquet \
@@ -65,7 +65,7 @@ REGISTER_COLUMNS = {
 def load_occupancy(occupancy_file: Path) -> gpd.GeoDataFrame:
     """Chamber occupancy, with the column names `infer_lockages` expects.
 
-    detect_euris_lock_events.py writes the interval bounds as first_seen and
+    detect_lock_events.py writes the interval bounds as first_seen and
     last_seen. They are renamed rather than aliased so that the semantic
     difference stays visible: last_seen is the final fix inside the chamber, which
     is a lower bound on the exit rather than the exit itself.
@@ -127,7 +127,7 @@ def size_distribution(sizes: pd.Series, limit: int = 10) -> dict:
     "--occupancy-file",
     type=click.Path(exists=True, path_type=Path),
     required=True,
-    help="Chamber occupancy GeoParquet from detect_euris_lock_events.py.",
+    help="Chamber occupancy GeoParquet from detect_lock_events.py.",
 )
 @click.option(
     "--register-file",

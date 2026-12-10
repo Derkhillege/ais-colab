@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-detect_euris_lock_events.py
+detect_lock_events.py
 
 Detects lock chamber events -- chamber entry, exit, lock dwell / lockage cycle,
-and chamber occupancy -- at *any* lock complex, from European River Information
-Services (EURIS) AIS data and Rijkswaterstaat FIS VNDS lock chamber geometries
-(sluiskolk_v, MapServer layer 65). Exports results as standardized GeoParquet
-(with explicit EPSG code).
+and chamber occupancy -- at *any* lock complex, from AIS point data and
+Rijkswaterstaat FIS VNDS lock chamber geometries (sluiskolk_v, MapServer layer
+65). Exports results as standardized GeoParquet (with explicit EPSG code).
+
+The AIS source is not constrained: a EuRIS crawl, an anonymised operator export
+or any other point dataset GeoPandas reads will do, provided it carries a vessel
+identifier, a timestamp and a position.
 
 Nothing here is specific to one lock. The chambers are whichever ones the RWS
 layer publishes inside the *study area*, and the study area comes from one of
@@ -26,16 +29,16 @@ chamber, because RWS sluiskolk_v is a chamber layer.
 
 Usage:
   # Volkeraksluizen, from the study area polygon kept in the repo
-  uv run python examples/detect_euris_lock_events.py \
+  uv run python examples/detect_lock_events.py \
       --input-file examples/data/euris_crawl_20260925_115942.geoparquet \
       --area-file examples/data/volkerak.geojson --area-name volkerak
 
   # Sluis Eefde, with the study area taken from the AIS data itself
-  uv run python examples/detect_euris_lock_events.py \
+  uv run python examples/detect_lock_events.py \
       --input-file examples/data/eefde.geoparquet --area-name eefde
 
   # a directory of hive-partitioned parquet parts is accepted too
-  uv run python examples/detect_euris_lock_events.py \
+  uv run python examples/detect_lock_events.py \
       --input-file examples/data/area=volkerak --area-name volkerak
 """
 
@@ -62,7 +65,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
-logger = logging.getLogger("detect_euris_lock_events")
+logger = logging.getLogger("detect_lock_events")
 
 DEFAULT_OUTPUT_DIR = Path("examples/data")
 DEFAULT_METRIC_CRS = "EPSG:28992"  # Amersfoort / RD New
@@ -534,7 +537,7 @@ def _fmt_metres(value: any) -> str:
     "--input-file",
     type=click.Path(exists=True, path_type=Path),
     required=True,
-    help="Input EURIS AIS points dataset: a .geoparquet/.parquet file, a directory of "
+    help="Input AIS points dataset: a .geoparquet/.parquet file, a directory of "
     "parquet parts, or any other format GeoPandas reads.",
 )
 @click.option(
@@ -619,7 +622,7 @@ def cli(
 ):
     """Detect lock chamber events and chamber occupancy at any lock, to GeoParquet."""
     logger.info("=" * 80)
-    logger.info("EURIS Lock Events Detection Pipeline")
+    logger.info("Lock Events Detection Pipeline")
     logger.info("=" * 80)
 
     # click gives an unset multi-value option as an empty tuple, not None.
@@ -834,7 +837,7 @@ def cli(
     )
 
     logger.info("=" * 80)
-    logger.info(f"EURIS lock events detection for {area.name} completed successfully!")
+    logger.info(f"Lock events detection for {area.name} completed successfully!")
     logger.info("=" * 80)
 
 
