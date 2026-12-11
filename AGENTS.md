@@ -2,6 +2,32 @@
 
 Guidance for coding agents working in this repository.
 
+## Environment
+
+`uv.lock` is authoritative. Install with:
+
+```bash
+uv sync --locked
+```
+
+That installs the exact recorded dependency set, fails instead of re-resolving
+when the lock is stale, and — because `pyproject.toml` sets
+`[tool.uv] package = true` — already installs this project in editable mode and
+compiles the CGAL extension.
+
+**Never run a bare `uv pip install -e .` as the first install.** `uv pip install`
+resolves from `pyproject.toml`, never from `uv.lock`, and `pyproject.toml`
+declares only lower bounds. Into an environment that already holds the locked
+set that is harmless; into an empty one it resolves those floors to the newest
+releases and installs pandas 3.x and pyarrow 26.x — which is the drift the Tests
+section below tells you how to recognise. Measured: a fresh venv plus
+`uv pip install -e .` yields pandas 3.1.2 / pyarrow 26.0.1, where
+`uv sync --locked` yields 2.3.3 / 22.0.0. The README keeps the command with
+`--no-deps` to show the repository is pip-installable; the flag is load-bearing.
+
+Moving to newer dependencies is deliberate work: `uv lock --upgrade`, fix what
+breaks, commit the lock.
+
 ## Tests
 
 ```bash
