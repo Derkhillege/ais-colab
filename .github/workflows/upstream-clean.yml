@@ -1,0 +1,44 @@
+# Fork-only. Excluded from the upstream branch by scripts/policy.py.
+#
+# Rebuilds the upstream-bound branch from this push and runs the leak check.
+# A failure means fork-only content or an ADR citation would reach an upstream
+# PR. It runs here, on the fork, because a workflow on an upstream-bound branch
+# would not run: that branch is built from upstream and does not carry this file.
+name: upstream-clean
+
+on:
+  push:
+    branches: [integration/lock-kpi-evaluation]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/TUDelft-CITG/ais-colab.git
+          git fetch upstream main
+
+      - name: Build the upstream-bound branch and check it
+        env:
+          GIT_AUTHOR_NAME: upstream-clean
+          GIT_AUTHOR_EMAIL: upstream-clean@users.noreply.github.com
+          GIT_COMMITTER_NAME: upstream-clean
+          GIT_COMMITTER_EMAIL: upstream-clean@users.noreply.github.com
+        run: |
+          python .claude/skills/ais-colab-upstream-pr/scripts/build_upstream_branch.py \
+            --source "$GITHUB_SHA" \
+            --branch upstream-pr/ci \
+            --message "ci: check upstream-bound branch" \
+            --worktree "$RUNNER_TEMP/upstream-build"
