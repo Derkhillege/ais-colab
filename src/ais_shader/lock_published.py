@@ -16,7 +16,7 @@ with.
 No norm arithmetic is assumed. The claim that NIS norms passing duration as
 locking duration plus 30 minutes is unverified (ADR-0001), and the Dutch
 30-minute service norm applies to *total waiting duration*, not to passing
-duration (GLOSSARY.md). The norm table is an input, and the quantity it names
+duration (docs/GLOSSARY.md). The norm table is an input, and the quantity it names
 is the quantity compared.
 
 The decision rule itself lives in `evaluate_lock_verdicts` and nowhere else;
@@ -103,7 +103,7 @@ def _require_one_quantity(figures: pd.DataFrame, complex_name: str) -> None:
     The published values are inherited as-is, so there is no conversion between
     quantities available here -- and the decomposition means a passing duration
     and a total waiting duration are not alternative readings of one number
-    (GLOSSARY.md, Duration measures).
+    (docs/GLOSSARY.md, Duration measures).
     """
     distinct = sorted({str(v) for v in figures['quantity']})
     if len(distinct) > 1:

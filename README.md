@@ -309,7 +309,7 @@ Estimates based on **Marine Cadastre** AIS data (https://hub.marinecadastre.gov/
 
 ## References & Previous Work
 
-Methods, definitions and datasets authored by others — Richtlijnen Vaarwegen, SIVAK, NIS/IVS, EuRIS, Rijkswaterstaat FIS VNDS — are credited in [ATTRIBUTION.md](./ATTRIBUTION.md). No authorship of those methods is claimed by this project.
+Methods, definitions and datasets authored by others — Richtlijnen Vaarwegen, SIVAK, NIS/IVS, EuRIS, Rijkswaterstaat FIS VNDS — are credited in [docs/ATTRIBUTION.md](./ATTRIBUTION.md). No authorship of those methods is claimed by this project.
 
 This project builds upon research and visualization techniques developed at TU Delft.
 

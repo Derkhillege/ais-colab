@@ -9,7 +9,7 @@ Two remotes, two different standards:
   provenance**: not in the authorship, not in the commit messages, not in the
   pull request body.
 
-This is not concealment. `ATTRIBUTION.md` goes upstream and credits every
+This is not concealment. `docs/ATTRIBUTION.md` goes upstream and credits every
 method, dataset and source the work rests on. What stays behind is the fact of
 which editor produced the keystrokes, which is not a fact about the software.
 
@@ -18,7 +18,7 @@ which editor produced the keystrokes, which is not a fact about the software.
 Goes upstream, because it documents the domain or discharges a licensing
 obligation:
 
-- `GLOSSARY.md`, `docs/adr/`, `ATTRIBUTION.md`, `docs/euris_passage_lines.md`
+- `docs/GLOSSARY.md`, `docs/adr/`, `docs/ATTRIBUTION.md`, `docs/euris_passage_lines.md`
 - `src/`, `tests/`, and the rest of the code
 
 Stays on the fork, because it configures agents rather than the tool:

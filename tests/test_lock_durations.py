@@ -94,7 +94,7 @@ def test_a_null_lockage_never_invalidates_the_passing_duration():
 
 
 def test_operating_duration_is_not_claimed():
-    # GLOSSARY.md: operating duration is locking duration excluding the time
+    # docs/GLOSSARY.md: operating duration is locking duration excluding the time
     # vessels take to leave, and AIS cannot separate the two. Reporting it
     # would be inventing a quantity.
     passages = pd.DataFrame([_passage('1', '2026-11-20 12:00:00', '2026-11-20 12:20:00')])
@@ -200,7 +200,7 @@ def test_a_wait_shorter_than_fifteen_minutes_is_still_detected():
 
 def test_total_waiting_duration_is_reported_as_its_own_quantity():
     # The 30-minute Dutch service norm applies to this quantity, not to
-    # passing duration (GLOSSARY.md).
+    # passing duration (docs/GLOSSARY.md).
     passages = pd.DataFrame([
         _arrived('1', '2026-11-20 12:00:00', '2026-11-20 12:10:00',
                  '2026-11-20 12:40:00', '2026-11-20 12:45:00'),
@@ -297,7 +297,7 @@ def test_lay_by_splits_the_waiting_interval_rather_than_adding_to_it():
 
 
 def test_the_three_named_quantities_leave_the_proxy_residual_visible():
-    # GLOSSARY.md decomposes passing = waiting + lay-by + locking. Our clock
+    # docs/GLOSSARY.md decomposes passing = waiting + lay-by + locking. Our clock
     # stops at the lock queue line, 500m past the gate, so the three named
     # quantities DO NOT account for the whole passing duration here: they sum to
     # 3600s against 3900s. The 300s gap is the proxy's, and ADR-0002 requires it
@@ -360,7 +360,7 @@ def test_unknown_lockage_membership_leaves_lay_by_null_not_zero():
 
 
 def test_overligger_status_needs_no_mooring_area_geometry():
-    # GLOSSARY.md keeps the forming-up area and the waiting area distinct:
+    # docs/GLOSSARY.md keeps the forming-up area and the waiting area distinct:
     # occupying the latter already means a cycle was missed. Deriving
     # overligger status from the missed lockage rather than from which area the
     # vessel sat in is what keeps them from being conflated -- so no area

@@ -23,7 +23,7 @@ Source 3 is what makes a lock the repo holds no polygon for runnable with no
 extra files: point the script at that lock's AIS data and the chambers under
 the data are the chambers reported.
 
-Vocabulary follows GLOSSARY.md: a *lock complex* is the whole structure at one
+Vocabulary follows docs/GLOSSARY.md: a *lock complex* is the whole structure at one
 location, a *lock chamber* is one basin within it. This script reports per
 chamber, because RWS sluiskolk_v is a chamber layer.
 

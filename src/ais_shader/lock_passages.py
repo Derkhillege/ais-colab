@@ -12,7 +12,7 @@ support: they attach to complexes, never to chambers. Attributing a passage to a
 lock chamber is the separate, explicit join ADR-0001 requires be made visible,
 and it is not done here.
 
-Vocabulary follows GLOSSARY.md. A *passage* is a vessel's act of getting past a
+Vocabulary follows docs/GLOSSARY.md. A *passage* is a vessel's act of getting past a
 lock -- not the routing-graph sense Rijkswaterstaat's fis-crawler uses for an
 edge through a structure.
 """
