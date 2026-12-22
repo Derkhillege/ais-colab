@@ -13,7 +13,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libproj-dev \
     git \
     curl \
+    p7zip-full \
     && rm -rf /var/lib/apt/lists/*
+# p7zip-full provides the 7z tool that src/ais_shader/preprocessing.py requires
+# to read encrypted archives; without it tests/test_encrypted_zip.py fails.
+# Only the tool's own dependencies belong in this file. Tooling that exists to
+# support coding agents is not declared here: it is not a project dependency.
 
 # Install uv using the official image
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/

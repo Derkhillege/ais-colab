@@ -3,9 +3,9 @@ rendered_debug/
 output_encounters/
 /data/
 
-examples/data/euris_crawl*.ndjson
-examples/data/volkerak*.geoparquet
-examples/data/euris_crawl_*.geoparquet
+examples/data/*
+examples/examples/data/*
+!examples/data/volkerak.geojson
 
 .venv/
 __pycache__/
@@ -186,3 +186,4 @@ scripts/snellius/process_rws.sh
 
 # Generated visualization images
 docs/images/hilbert_spaces.png
+
