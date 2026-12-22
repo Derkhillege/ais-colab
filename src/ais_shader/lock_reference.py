@@ -7,7 +7,7 @@ reproduce. This module supplies that geometry: the pair of Type-3 lock queue
 passage lines a lock complex carries, together with the lock chamber areas that
 serve it.
 
-Vocabulary follows GLOSSARY.md: a *lock complex* is the whole structure at one
+Vocabulary follows docs/GLOSSARY.md: a *lock complex* is the whole structure at one
 location and a *lock chamber* is one basin within it. The distinction is load
 bearing here, because the passage lines attach to complexes while EURIS reports
 per chamber (docs/euris_passage_lines.md), so chamber attribution is an explicit

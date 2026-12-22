@@ -2,11 +2,11 @@
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
 
-This repo is **single-context**: one glossary and one ADR directory, both at the root.
+This repo is **single-context**: one glossary and one ADR directory, both under `docs/`.
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at the repo root.
+- **`docs/GLOSSARY.md`**.
 - **`docs/adr/`**: read the ADRs that touch the area you're about to work in.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
@@ -15,7 +15,7 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 
 ```
 /
-├── GLOSSARY.md
+├── docs/GLOSSARY.md
 ├── docs/adr/          # NNNN-<slug>.md, numbered from 0001
 └── src/
     └── ais_shader/
@@ -25,7 +25,7 @@ If this repo ever splits into genuinely separate contexts, the multi-context lay
 
 ## Use the glossary's vocabulary
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids — it pins known term collisions deliberately, so picking a synonym reintroduces the ambiguity the entry exists to remove.
+When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `docs/GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids — it pins known term collisions deliberately, so picking a synonym reintroduces the ambiguity the entry exists to remove.
 
 If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
 

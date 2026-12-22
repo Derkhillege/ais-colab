@@ -1,7 +1,7 @@
 """
 Lock performance verdicts derived from AIS-based duration measures.
 
-Vocabulary follows GLOSSARY.md: a *lock complex* is the whole structure at one
+Vocabulary follows docs/GLOSSARY.md: a *lock complex* is the whole structure at one
 location, a *lock chamber* is one basin within it, and every duration measure is
 defined only relative to the measurement *method* that bounded its clocks --
 so nothing here is ever averaged across methods.

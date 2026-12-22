@@ -1,7 +1,7 @@
 """
 The Richtlijnen Vaarwegen duration decomposition, as far as AIS can supply it.
 
-GLOSSARY.md records the decomposition this module fills in: passing duration =
+docs/GLOSSARY.md records the decomposition this module fills in: passing duration =
 waiting duration + lay-by duration + locking duration. Each quantity is defined
 only relative to the method that bounded its clocks, and the boundaries this
 module cannot observe are recorded rather than approximated silently.
@@ -250,7 +250,7 @@ def add_lay_by_duration(
     how Richtlijnen Vaarwegen bounds the quantity.
 
     Deriving the status from the missed lockage, rather than from which mooring
-    space the vessel occupied, is deliberate: GLOSSARY.md keeps the forming-up
+    space the vessel occupied, is deliberate: docs/GLOSSARY.md keeps the forming-up
     area and the waiting area distinct, and no area geometry is consulted here,
     so the two cannot be conflated.
 

@@ -3,7 +3,7 @@ Inferring lockages from lock chamber occupancy, and checking that inference.
 
 A *lockage* is one levelling operation: the gates close, the chamber's level is
 changed, the far gates open and the vessels inside leave. It carries a group of
-vessels, so it is the unit any throughput measure needs -- and, as GLOSSARY.md
+vessels, so it is the unit any throughput measure needs -- and, as docs/GLOSSARY.md
 records, it is not observable in AIS position data on its own.
 
 ADR-0003 names this the largest single risk in the work: locking duration is a

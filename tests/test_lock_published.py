@@ -254,7 +254,7 @@ def test_each_lock_complex_is_compared_against_its_own_norm():
 
 def test_the_norm_names_the_quantity_that_must_be_published():
     # The Dutch 30-minute service norm applies to total waiting duration, not to
-    # passing duration (GLOSSARY.md), so a norm on one is not satisfied by
+    # passing duration (docs/GLOSSARY.md), so a norm on one is not satisfied by
     # published figures for the other.
     published = pd.DataFrame([_figure(900.0, quantity='passing_duration_s')])
 

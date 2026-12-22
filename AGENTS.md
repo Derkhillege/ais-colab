@@ -87,7 +87,7 @@ The five canonical triage roles, as real GitHub labels. See
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See
+Single-context: `docs/GLOSSARY.md` and `docs/adr/`, both under `docs/`. See
 [`docs/agents/domain.md`](docs/agents/domain.md).
 
 ## Contributing upstream

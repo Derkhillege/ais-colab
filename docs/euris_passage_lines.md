@@ -4,7 +4,7 @@ Findings from the EuRIS NetworkData bulk export for the Netherlands,
 `NL_NetworkData_20260224_v2.4.zip`. These close several questions left open in
 [ADR-0001](./adr/0001-two-layer-reference-frame-for-lock-kpis.md) and
 [ADR-0002](./adr/0002-evaluate-lock-kpis-by-verdict-ambiguity.md). Source and
-licensing in [ATTRIBUTION.md](../ATTRIBUTION.md).
+licensing in [ATTRIBUTION.md](ATTRIBUTION.md).
 
 ## The export is already on this machine
 

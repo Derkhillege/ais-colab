@@ -138,7 +138,7 @@ def test_no_ambiguity_flags_when_methods_and_offsets_agree():
 
 def test_durations_are_never_pooled_across_methods():
     # "a bare duration figure is uninterpretable unless the method is stated
-    # with it" (GLOSSARY.md, Duration measures). Averaging EURIS and NIS
+    # with it" (docs/GLOSSARY.md, Duration measures). Averaging EURIS and NIS
     # durations together is exactly the comparison the project forbids.
     kpi = pd.DataFrame(
         _kpi_rows(TEN_PASSAGES, method='euris') + _kpi_rows(LOW_PASSAGES, method='nis')
@@ -208,7 +208,7 @@ def test_conflicting_unproxied_record_for_one_method_raises():
 
 def test_verdict_follows_the_quantity_the_norm_names():
     # The Dutch 30-minute service norm applies to *total waiting duration*, not
-    # to passing duration (GLOSSARY.md, RVW 4.2.3).
+    # to passing duration (docs/GLOSSARY.md, RVW 4.2.3).
     rows = _kpi_rows(TEN_PASSAGES)
     for row in rows:
         row['total_waiting_duration_s'] = 60.0
