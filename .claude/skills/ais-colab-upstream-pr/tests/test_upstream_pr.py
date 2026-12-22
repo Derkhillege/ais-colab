@@ -59,6 +59,7 @@ def test_fork_only_paths_are_recognised():
     assert is_fork_only("docs/adr/0002-y.md")
     assert is_fork_only("docs/agents/domain.md")
     assert is_fork_only(".claude/skills/x/SKILL.md")
+    assert is_fork_only(".githooks/commit-msg")
     assert not is_fork_only("docs/GLOSSARY.md")
     assert not is_fork_only("src/ais_shader/locks.py")
 

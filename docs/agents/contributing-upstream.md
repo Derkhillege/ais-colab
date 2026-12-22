@@ -64,6 +64,16 @@ is the `ais-colab-upstream-pr` skill in `.claude/skills/`. In short:
 The check looks for fork-only paths, ADR numbers and agent-doc references in the
 diff, and for any LLM attribution in the commit messages.
 
+## Commit messages
+
+No attribution lines in commits or PR bodies: no `Co-Authored-By`, no
+"Generated with", no Claude or Anthropic. The `commit-msg` hook in `.githooks/`
+refuses them. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 ## The tool stands alone
 
 The deliverable runs without any LLM service. See

@@ -14,6 +14,7 @@ FORK_ONLY_PATHS = (
     ".claude/",
     ".scratch/",
     ".github/workflows/upstream-clean.yml",
+    ".githooks/",
 )
 
 # Text that must not appear in an upstream-bound diff's added lines.

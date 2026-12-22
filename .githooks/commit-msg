@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refuse commit messages that carry LLM attribution.
+# Enabled per clone with: git config core.hooksPath .githooks
+# See docs/agents/contributing-upstream.md.
+if grep -i -E 'co-authored-by|generated with|claude|anthropic' "$1" >/dev/null; then
+  echo "commit-msg: attribution lines are not allowed in commit messages." >&2
+  echo "Remove any Co-Authored-By, 'Generated with', or Claude/Anthropic line and commit again." >&2
+  exit 1
+fi
