@@ -737,13 +737,19 @@ def plot_behavior_and_anomalies(
 
     poly_gdf = _read_polygons(polygons_file) if polygons_file is not None else None
 
+    min_lon, min_lat, max_lon, max_lat = plot_gdf.total_bounds
+    pad_lon = max(0.05 * (max_lon - min_lon), 0.01)
+    pad_lat = max(0.05 * (max_lat - min_lat), 0.01)
+    map_xlim = (min_lon - pad_lon, max_lon + pad_lon)
+    map_ylim = (min_lat - pad_lat, max_lat + pad_lat)
+
     ax2 = axes[1, 0]
     if poly_gdf is not None:
         poly_gdf.boundary.plot(ax=ax2, color="blue", linewidth=1.0, linestyle="--", label="Ankergebieden (PDOK)")
     plot_gdf.plot(color=point_colors, linewidth=0.5, alpha=0.15, ax=ax2)
     ax2.set_title("C. Geografische Spreiding per Gedragscluster", fontsize=13, fontweight="bold")
-    ax2.set_xlim(2.5, 7.2)
-    ax2.set_ylim(51.2, 55.6)
+    ax2.set_xlim(*map_xlim)
+    ax2.set_ylim(*map_ylim)
     ax2.set_xlabel("Lengtegraad (°E)", fontsize=11)
     ax2.set_ylabel("Breedtegraad (°N)", fontsize=11)
     ax2.grid(True, linestyle="--", alpha=0.3)
@@ -761,8 +767,8 @@ def plot_behavior_and_anomalies(
                 label=f"{map_label} (N={int((gdf['anomaly_type'] == atype).sum()):,})",
             )
     ax3.set_title("D. Geografische Kaart van Afwijkend Vaargedrag (Anomalieën)", fontsize=13, fontweight="bold")
-    ax3.set_xlim(2.5, 7.2)
-    ax3.set_ylim(51.2, 55.6)
+    ax3.set_xlim(*map_xlim)
+    ax3.set_ylim(*map_ylim)
     ax3.set_xlabel("Lengtegraad (°E)", fontsize=11)
     ax3.set_ylabel("Breedtegraad (°N)", fontsize=11)
     ax3.grid(True, linestyle="--", alpha=0.3)
@@ -877,6 +883,8 @@ def run_aligned_umap(
     for f in windows_files:
         df = pd.read_parquet(f)
         _validate_window_df(df)
+        if vessel_id_col not in df.columns:
+            raise ValueError(f"{f} has no vessel identifier column {vessel_id_col!r}.")
         if sample_per_slice is not None and len(df) > sample_per_slice:
             idx = np.sort(rng.choice(len(df), size=sample_per_slice, replace=False))
             df = df.iloc[idx].reset_index(drop=True)
@@ -891,13 +899,10 @@ def run_aligned_umap(
     # Build adjacent slice relations by matching shared vessels (first occurrence per vessel in each slice)
     relations = []
     for i, (df_a, df_b) in enumerate(zip(dfs[:-1], dfs[1:])):
-        if vessel_id_col in df_a.columns and vessel_id_col in df_b.columns:
-            map_a = df_a.reset_index().groupby(vessel_id_col)["index"].first().to_dict()
-            map_b = df_b.reset_index().groupby(vessel_id_col)["index"].first().to_dict()
-            shared = set(map_a).intersection(map_b)
-            rel = {int(map_a[v]): int(map_b[v]) for v in shared}
-        else:
-            rel = {}
+        map_a = df_a.reset_index().groupby(vessel_id_col)["index"].first().to_dict()
+        map_b = df_b.reset_index().groupby(vessel_id_col)["index"].first().to_dict()
+        shared = set(map_a).intersection(map_b)
+        rel = {int(map_a[v]): int(map_b[v]) for v in shared}
         if not rel:
             # Fallback when vessel IDs do not overlap across a boundary: link nearest behavioral neighbors
             from sklearn.neighbors import NearestNeighbors

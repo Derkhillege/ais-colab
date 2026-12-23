@@ -6,6 +6,9 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
+from click.testing import CliRunner
+
+from ais_shader.cli import cli
 from shapely.geometry import box
 
 from ais_shader.behavior import (
@@ -294,3 +297,21 @@ def test_pointcloud_slices_share_one_frame(tmp_path: Path):
         offset = struct.unpack_from("<3d", out.read_bytes(), 155)
         first_points[-1] = tuple(round(o + i * 1e-4, 3) for o, i in zip(offset, first_points[-1]))
     assert first_points[0] == first_points[1]
+
+
+def test_align_rejects_unknown_vessel_column(tmp_path: Path):
+    path = tmp_path / "windows.parquet"
+    _make_windows(20).assign(mmsi_hash="v").to_parquet(path, index=False)
+    with pytest.raises(ValueError, match="no vessel identifier column"):
+        run_aligned_umap([path, path], tmp_path / "out", vessel_id_col="mmsi_hsah")
+
+
+def test_extract_windows_passes_slurm_settings(tmp_path: Path, monkeypatch):
+    path = tmp_path / "points.parquet"
+    path.touch()
+    calls = []
+    monkeypatch.setattr("ais_shader.cli.run_extract_windows", lambda **kwargs: calls.append(kwargs))
+    args = ["behavior", "extract-windows", str(path), "-o", str(tmp_path / "w.parquet"), "--queue", "genoa", "--interface", "eth0"]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert (calls[0]["queue"], calls[0]["interface"]) == ("genoa", "eth0")

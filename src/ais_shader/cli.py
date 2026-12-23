@@ -1056,6 +1056,18 @@ def behavior():
     help="Walltime for Slurm worker jobs (default: 01:00:00).",
 )
 @click.option(
+    "--queue",
+    type=str,
+    default="rome",
+    help="Slurm partition when --cluster-type=slurm (default: rome).",
+)
+@click.option(
+    "--interface",
+    type=str,
+    default="ib0",
+    help="Network interface for Slurm workers (default: ib0).",
+)
+@click.option(
     "--polygons-file",
     type=click.Path(exists=True, path_type=Path),
     default=None,
@@ -1094,6 +1106,8 @@ def behavior_extract_windows(
     cores_per_worker,
     memory_per_worker,
     walltime,
+    queue,
+    interface,
     polygons_file,
     window,
     min_pings,
@@ -1112,6 +1126,8 @@ def behavior_extract_windows(
         cores_per_worker=cores_per_worker,
         memory_per_worker=memory_per_worker,
         walltime=walltime,
+        queue=queue,
+        interface=interface,
         polygons_file=polygons_file,
         window=window,
         min_pings=min_pings,
