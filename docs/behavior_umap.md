@@ -62,9 +62,3 @@ uv run --no-sync ais-shader behavior align \
     /path/to/m01_windows.parquet /path/to/m02_windows.parquet \
     -o /path/to/aligned_out --sample-per-slice 50000
 ```
-
-## Snellius Slurm Scripts
-
-- [submit_umap_northsea_day.sh](../scripts/snellius/submit_umap_northsea_day.sh): 1-day end-to-end test (`trajectory compute` → `extract-windows` → `compute-knn` → `umap`).
-- [submit_umap_northsea.sh](../scripts/snellius/submit_umap_northsea.sh): 1-month 2-node Dask + UMAP pipeline writing to `/scratch-shared/$USER`.
-- [submit_northsea_7months_windows.sh](../scripts/snellius/submit_northsea_7months_windows.sh) & [submit_northsea_7months_align.sh](../scripts/snellius/submit_northsea_7months_align.sh): 7-month Slurm array job for window extraction followed by `AlignedUMAP`.
