@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+import dask
 import dask.dataframe as dd
 import geopandas as gpd
 
@@ -109,6 +110,20 @@ def haversine_np(lon1, lat1, lon2, lat2):
     return 6367000.0 * c
 
 
+def _window_endpoints(points: pd.DataFrame, keys: list[str], time_col: str) -> pd.DataFrame:
+    """Keep the earliest and latest position per group, independent of row order.
+
+    Works on a partition and again on the concatenated partition results.
+    Ties on time are broken on longitude and latitude.
+    """
+    ordered = points.dropna(subset=[time_col, "longitude", "latitude"]).sort_values(
+        [time_col, "longitude", "latitude"], kind="stable"
+    )
+    first = ordered.drop_duplicates(keys, keep="first")
+    last = ordered.drop_duplicates(keys, keep="last")
+    return pd.concat([first, last])
+
+
 def extract_behavior_windows(
     input_file: Path | str,
     polygons_file: Optional[Path | str] = None,
@@ -174,13 +189,20 @@ def extract_behavior_windows(
         "rolling_area_m2": ["max"],
         "length": ["first"],
         "beam": ["first"],
-        "longitude": ["first", "last"],
-        "latitude": ["first", "last"],
         "shiptypeais": ["first"],
     })
 
+    keys = [vessel_id_col, "window_10m"]
+    position_cols = keys + [time_col, "longitude", "latitude"]
+    endpoints = ddf[position_cols].map_partitions(
+        _window_endpoints, keys, time_col, meta=ddf[position_cols]._meta
+    )
+
     t0 = time.time()
-    df = agg.compute()
+    df, endpoints = dask.compute(agg, endpoints)
+    endpoints = _window_endpoints(endpoints, keys, time_col).sort_values(time_col, kind="stable")
+    starts = endpoints.drop_duplicates(keys, keep="first").set_index(keys)
+    ends = endpoints.drop_duplicates(keys, keep="last").set_index(keys)
     logger.info("Dask aggregation finished in %.2fs! Raw windows: %s", time.time() - t0, f"{len(df):,}")
 
     df.columns = [
@@ -191,10 +213,12 @@ def extract_behavior_windows(
         "drift_angle_mean", "drift_angle_max",
         "rolling_area_max",
         "length", "beam",
-        "lon_start", "lon_end",
-        "lat_start", "lat_end",
         "shiptypeais",
     ]
+    for suffix, positions in (("start", starts), ("end", ends)):
+        df[f"lon_{suffix}"] = positions["longitude"].reindex(df.index)
+        df[f"lat_{suffix}"] = positions["latitude"].reindex(df.index)
+    df["duration_s"] = (ends[time_col] - starts[time_col]).dt.total_seconds().reindex(df.index)
     df = df.reset_index()
     df = df[df["n_pings"] >= min_pings].copy()
 
@@ -216,7 +240,7 @@ def extract_behavior_windows(
     df["displacement_m"] = disp_m
     df["displacement_km"] = disp_m / 1000.0
 
-    expected_dist_m = df["sog_mean"] * 0.514444 * 600.0
+    expected_dist_m = df["sog_mean"] * 0.514444 * df["duration_s"]
     df["tortuosity"] = np.where(
         expected_dist_m > 50.0,
         np.clip(df["displacement_m"] / expected_dist_m, 0.0, 1.0),

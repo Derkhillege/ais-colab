@@ -1,6 +1,7 @@
 import struct
 from pathlib import Path
 
+import dask.dataframe as dd
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -177,3 +178,35 @@ def test_unavailable_angles_give_no_drift(tmp_path: Path, column: str, value: fl
     windows = extract_behavior_windows(path)
     assert windows["drift_angle_mean"].tolist() == [0.0]
     assert windows["drift_angle_max"].tolist() == [0.0]
+
+
+def _write_track(path: Path, latitudes: list[float], step_s: int, order=None, npartitions: int = 1) -> Path:
+    points = _make_synthetic_ais_points(n_vessels=1, pings_per_vessel=len(latitudes))
+    start = pd.Timestamp("2024-05-01T10:00:00Z")
+    points["timestamp_recv"] = [start + pd.Timedelta(seconds=i * step_s) for i in range(len(latitudes))]
+    points["longitude"] = 4.0
+    points["latitude"] = latitudes
+    points["sog"] = 10.0
+    if order is not None:
+        points = points.iloc[order]
+    dd.from_pandas(points, npartitions=npartitions, sort=False).to_parquet(path, write_index=False)
+    return path
+
+
+def test_window_endpoints_do_not_depend_on_row_order(tmp_path: Path):
+    latitudes = [52.0 + 0.005 * i for i in range(6)]
+    path = _write_track(tmp_path / "shuffled", latitudes, 60, order=[3, 5, 0, 4, 1, 2], npartitions=3)
+
+    window = extract_behavior_windows(path).iloc[0]
+    assert window["lat_start"] == pytest.approx(52.0)
+    assert window["lat_end"] == pytest.approx(52.025)
+
+
+def test_tortuosity_uses_the_observed_time_span(tmp_path: Path):
+    # 30 minutes out and most of the way back at 10 knots: far from a straight line
+    latitudes = [52.0, 52.04, 52.08, 52.12, 52.09, 52.06]
+    path = _write_track(tmp_path / "back", latitudes, 360)
+
+    window = extract_behavior_windows(path, window="60min").iloc[0]
+    expected = haversine_np(4.0, 52.0, 4.0, 52.06) / (10.0 * 0.514444 * 1800.0)
+    assert window["tortuosity"] == pytest.approx(expected)
