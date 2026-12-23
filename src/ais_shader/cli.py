@@ -1057,7 +1057,7 @@ def behavior():
 )
 @click.option(
     "--polygons-file",
-    type=click.Path(path_type=Path),
+    type=click.Path(exists=True, path_type=Path),
     default=None,
     help="Optional path to anchorage areas GeoJSON/GeoPackage.",
 )
@@ -1169,7 +1169,7 @@ def behavior_compute_knn(windows_file, output_file, n_neighbors, compatibility_l
 )
 @click.option(
     "--polygons-file",
-    type=click.Path(path_type=Path),
+    type=click.Path(exists=True, path_type=Path),
     default=None,
     help="Optional path to anchorage areas GeoJSON/GeoPackage for map plotting.",
 )

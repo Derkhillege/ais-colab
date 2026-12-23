@@ -6,6 +6,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
+from shapely.geometry import box
 
 from ais_shader.behavior import (
     BEHAVIOR_FEATURE_COLS,
@@ -210,3 +211,18 @@ def test_tortuosity_uses_the_observed_time_span(tmp_path: Path):
     window = extract_behavior_windows(path, window="60min").iloc[0]
     expected = haversine_np(4.0, 52.0, 4.0, 52.06) / (10.0 * 0.514444 * 1800.0)
     assert window["tortuosity"] == pytest.approx(expected)
+
+
+def test_polygons_file_must_exist_and_is_reprojected(tmp_path: Path):
+    points = _make_synthetic_ais_points(n_vessels=1, pings_per_vessel=6)
+    path = tmp_path / "points.parquet"
+    points.to_parquet(path, index=False)
+
+    with pytest.raises(FileNotFoundError):
+        extract_behavior_windows(path, polygons_file=tmp_path / "missing.geojson")
+
+    anchorage = tmp_path / "anchorage.gpkg"
+    area = gpd.GeoSeries([box(3.9, 51.9, 4.1, 52.1)], crs="EPSG:4326").to_crs("EPSG:3857")
+    gpd.GeoDataFrame(geometry=area).to_file(anchorage)
+    windows = extract_behavior_windows(path, polygons_file=anchorage)
+    assert windows["in_anchorage_area"].tolist() == [1]

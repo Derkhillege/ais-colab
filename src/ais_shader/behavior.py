@@ -124,6 +124,17 @@ def _window_endpoints(points: pd.DataFrame, keys: list[str], time_col: str) -> p
     return pd.concat([first, last])
 
 
+def _read_polygons(polygons_file: Path | str) -> gpd.GeoDataFrame:
+    """Read anchorage polygons as EPSG:4326. Missing files and missing CRS raise."""
+    path = Path(polygons_file)
+    if not path.exists():
+        raise FileNotFoundError(f"Polygons file not found: {path}")
+    polygons = gpd.read_file(path)
+    if polygons.crs is None:
+        raise ValueError(f"Polygons file {path} has no coordinate reference system.")
+    return polygons.to_crs("EPSG:4326")
+
+
 def extract_behavior_windows(
     input_file: Path | str,
     polygons_file: Optional[Path | str] = None,
@@ -250,17 +261,12 @@ def extract_behavior_windows(
 
     df["in_anchorage_area"] = 0
     if polygons_file is not None:
-        poly_path = Path(polygons_file)
-        if poly_path.exists():
-            try:
-                poly_gdf = gpd.read_file(poly_path)
-                points_geom = [Point(xy) for xy in zip(df["lon_start"], df["lat_start"])]
-                points_gdf = gpd.GeoDataFrame(df[[vessel_id_col, "window_10m"]], geometry=points_geom, crs="EPSG:4326")
-                joined = gpd.sjoin(points_gdf, poly_gdf, how="inner", predicate="within")
-                df.loc[joined.index, "in_anchorage_area"] = 1
-                logger.info("Windows inside anchorage areas: %s", f"{df['in_anchorage_area'].sum():,}")
-            except Exception as exc:
-                logger.warning("Anchorage check failed: %s", exc)
+        poly_gdf = _read_polygons(polygons_file)
+        points_geom = [Point(xy) for xy in zip(df["lon_start"], df["lat_start"])]
+        points_gdf = gpd.GeoDataFrame(df[[vessel_id_col, "window_10m"]], geometry=points_geom, crs="EPSG:4326")
+        joined = gpd.sjoin(points_gdf, poly_gdf, how="inner", predicate="within")
+        df.loc[joined.index, "in_anchorage_area"] = 1
+        logger.info("Windows inside anchorage areas: %s", f"{df['in_anchorage_area'].sum():,}")
 
     logger.info("Valid behavioral windows ready: %s", f"{len(df):,}")
     return df
@@ -697,12 +703,7 @@ def plot_behavior_and_anomalies(
     ax1.grid(True, linestyle="--", alpha=0.3)
     ax1.legend(loc="upper right", frameon=True, fontsize=10)
 
-    poly_gdf = None
-    if polygons_file is not None and Path(polygons_file).exists():
-        try:
-            poly_gdf = gpd.read_file(polygons_file)
-        except Exception as exc:
-            logger.warning("Could not load polygons for plotting: %s", exc)
+    poly_gdf = _read_polygons(polygons_file) if polygons_file is not None else None
 
     ax2 = axes[1, 0]
     if poly_gdf is not None:
