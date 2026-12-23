@@ -13,7 +13,9 @@ Workflow (explicit multi-step pipeline):
    (IsolationForest) anomalies, and generate the dashboard.
 """
 
+import hashlib
 import logging
+import pickle
 import time
 from pathlib import Path
 from typing import Optional
@@ -332,6 +334,11 @@ def _validate_window_df(df: pd.DataFrame) -> None:
         )
 
 
+def _feature_fingerprint(X: np.ndarray) -> str:
+    """Hash of the unscaled feature matrix, to tie a KNN graph to its data."""
+    return hashlib.sha256(np.ascontiguousarray(X, dtype=np.float64).tobytes()).hexdigest()
+
+
 def compute_and_save_knn(
     windows_file: Path | str,
     output_file: Path | str,
@@ -344,14 +351,14 @@ def compute_and_save_knn(
     df = pd.read_parquet(windows_file)
     _validate_window_df(df)
 
-    X, _ = _build_feature_matrix(df, include_vessel_type=include_vessel_type)
+    X, feature_cols = _build_feature_matrix(df, include_vessel_type=include_vessel_type)
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)
 
     effective_k = min(n_neighbors, max(2, len(X_scaled) - 1))
     logger.info("Computing %d-NN graph for %s windows...", effective_k, f"{len(X_scaled):,}")
     t0 = time.time()
-    knn_indices, knn_dists, _ = nearest_neighbors(
+    knn_indices, knn_dists, search_index = nearest_neighbors(
         X_scaled,
         n_neighbors=effective_k,
         metric="euclidean",
@@ -372,21 +379,38 @@ def compute_and_save_knn(
         scaler_mean=scaler.mean_,
         scaler_scale=scaler.scale_,
         n_rows=np.array([len(df)], dtype=np.int64),
+        feature_cols=np.array(feature_cols),
+        fingerprint=np.array(_feature_fingerprint(X)),
+        # UMAP needs the search index to transform new data with a saved model
+        search_index=np.frombuffer(pickle.dumps(search_index), dtype=np.uint8),
     )
     logger.info("Precomputed KNN saved to %s", out_path)
     return out_path
 
 
-def load_knn(knn_file: Path | str, expected_rows: int) -> tuple[np.ndarray, np.ndarray, None]:
-    """Load precomputed KNN indices and distances from an .npz file."""
-    data = np.load(knn_file)
-    knn_indices = np.ascontiguousarray(data["knn_indices"])
-    knn_dists = np.ascontiguousarray(data["knn_dists"], dtype=np.float32)
-    if len(knn_indices) != expected_rows:
-        raise ValueError(
-            f"Precomputed KNN row count ({len(knn_indices)}) does not match windows row count ({expected_rows})."
-        )
-    return (knn_indices, knn_dists, None)
+def load_knn(knn_file: Path | str, X: np.ndarray, feature_cols: list[str]) -> tuple:
+    """Load precomputed KNN data and check that it belongs to these features and rows.
+
+    The file holds a pickled search index, so only load files you created yourself.
+    """
+    with np.load(knn_file) as data:
+        if not {"feature_cols", "fingerprint", "search_index"}.issubset(data.files):
+            raise ValueError(f"{knn_file} is missing data. Recompute it with `behavior compute-knn`.")
+        if len(data["knn_indices"]) != len(X):
+            raise ValueError(
+                f"Precomputed KNN row count ({len(data['knn_indices'])}) does not match windows row count ({len(X)})."
+            )
+        if data["feature_cols"].tolist() != list(feature_cols):
+            raise ValueError(
+                "Precomputed KNN was built from different features. "
+                "Use the same --include-vessel-type setting for `compute-knn` and `umap`."
+            )
+        if str(data["fingerprint"]) != _feature_fingerprint(X):
+            raise ValueError("Precomputed KNN was built from different data. Recompute it with `behavior compute-knn`.")
+        knn_indices = np.ascontiguousarray(data["knn_indices"])
+        knn_dists = np.ascontiguousarray(data["knn_dists"], dtype=np.float32)
+        search_index = pickle.loads(data["search_index"].tobytes())
+    return (knn_indices, knn_dists, search_index)
 
 
 def _batched_predict_and_score(model, X: np.ndarray, batch_size: int) -> tuple[np.ndarray, np.ndarray]:
@@ -778,7 +802,10 @@ def run_umap_behavior(
         gdf = transform_with_behavior_model(df, model_bundle)
         effective_cluster_method = model_bundle.get("cluster_method", cluster_method)
     else:
-        precomputed_knn = load_knn(knn_file, expected_rows=len(df)) if knn_file is not None else None
+        precomputed_knn = None
+        if knn_file is not None:
+            _validate_window_df(df)
+            precomputed_knn = load_knn(knn_file, *_build_feature_matrix(df, include_vessel_type))
         result = run_umap_and_anomalies(
             df,
             cluster_method=cluster_method,

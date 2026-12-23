@@ -226,3 +226,43 @@ def test_polygons_file_must_exist_and_is_reprojected(tmp_path: Path):
     gpd.GeoDataFrame(geometry=area).to_file(anchorage)
     windows = extract_behavior_windows(path, polygons_file=anchorage)
     assert windows["in_anchorage_area"].tolist() == [1]
+
+
+def _make_windows(n: int) -> pd.DataFrame:
+    rng = np.random.default_rng(1)
+    windows = pd.DataFrame(rng.random((n, len(BEHAVIOR_FEATURE_COLS))), columns=BEHAVIOR_FEATURE_COLS)
+    windows["lon_start"] = 4.0 + rng.random(n)
+    windows["lat_start"] = 52.0 + rng.random(n)
+    windows["lon_end"] = windows["lon_start"] + 0.01
+    windows["lat_end"] = windows["lat_start"] + 0.01
+    windows["shiptypeais"] = 70
+    return windows
+
+
+def test_model_from_precomputed_knn_transforms_large_data(tmp_path: Path):
+    # UMAP only uses the precomputed graph from 4096 rows on
+    path = tmp_path / "windows.parquet"
+    _make_windows(4200).to_parquet(path, index=False)
+    knn = compute_and_save_knn(path, tmp_path / "knn.npz", n_neighbors=16)
+    model = tmp_path / "model.joblib"
+    options = dict(cluster_method="agglomerative", n_clusters=3, plot=False)
+    run_umap_behavior(path, tmp_path / "fit", knn_file=knn, save_model=model, **options)
+
+    other = tmp_path / "other.parquet"
+    _make_windows(50).to_parquet(other, index=False)
+    assert len(run_umap_behavior(other, tmp_path / "apply", model_file=model, plot=False)) == 50
+
+
+def test_knn_file_must_match_features_and_data(tmp_path: Path):
+    path = tmp_path / "windows.parquet"
+    windows = _make_windows(40)
+    windows.to_parquet(path, index=False)
+    knn = compute_and_save_knn(path, tmp_path / "knn.npz", n_neighbors=16)
+
+    with pytest.raises(ValueError, match="different features"):
+        run_umap_behavior(path, tmp_path / "out", knn_file=knn, include_vessel_type=False, plot=False)
+
+    changed = tmp_path / "changed.parquet"
+    windows.assign(sog_mean=windows["sog_mean"] + 1).to_parquet(changed, index=False)
+    with pytest.raises(ValueError, match="different data"):
+        run_umap_behavior(changed, tmp_path / "out", knn_file=knn, plot=False)

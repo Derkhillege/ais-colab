@@ -13,7 +13,7 @@ Each step fails fast if required upstream columns are missing—no implicit fall
 2. **Behavioral time windows (`ais-shader behavior extract-windows`)**
    Aggregates trajectorized points per vessel into 10-minute windows (`window_10m`) with 16 standardized motion and shape features (`sog_*`, `rot_*`, `accel_mean`, `drift_angle_*`, `length_to_beam`, `tortuosity`, `log_rolling_area`, `in_anchorage_area`).
 3. **Optional KNN precomputation (`ais-shader behavior compute-knn`)**
-   Computes and stores the k-nearest-neighbor graph (`knn_indices`, `knn_dists`) in an `.npz` file via `umap.umap_.nearest_neighbors` (`low_memory=True`, `compatibility_layout=False`). This avoids recomputing the neighbor graph when tuning UMAP or clustering parameters.
+   Computes and stores the k-nearest-neighbor graph (`knn_indices`, `knn_dists`) and its search index in an `.npz` file via `umap.umap_.nearest_neighbors` (`low_memory=True`, `compatibility_layout=False`). The file is tied to the windows and features it was built from, and it contains a pickled index, so only load your own files. This avoids recomputing the neighbor graph when tuning UMAP or clustering parameters.
 4. **UMAP, Clustering & Anomaly Detection (`ais-shader behavior umap`)**
    Runs UMAP 0.6+ (`compatibility_layout=False` by default), HDBSCAN or Ward agglomerative clustering, Local Outlier Factor (LOF), and Isolation Forest, and exports a GeoParquet (`LineString` per 10-minute window) plus a 4-panel dashboard PNG.
 5. **Time-Dependent Multi-Month Embedding (`ais-shader behavior align`)**

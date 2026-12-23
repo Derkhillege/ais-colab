@@ -1143,7 +1143,12 @@ def behavior_extract_windows(
     default=False,
     help="Use legacy UMAP 0.5.x KNN backend (default: False).",
 )
-def behavior_compute_knn(windows_file, output_file, n_neighbors, compatibility_layout):
+@click.option(
+    "--include-vessel-type/--no-include-vessel-type",
+    default=True,
+    help="Include vessel group features; must match the `umap` run (default: True).",
+)
+def behavior_compute_knn(windows_file, output_file, n_neighbors, compatibility_layout, include_vessel_type):
     """
     Precompute and store the k-nearest-neighbor graph for UMAP.
     """
@@ -1152,6 +1157,7 @@ def behavior_compute_knn(windows_file, output_file, n_neighbors, compatibility_l
         output_file=output_file,
         n_neighbors=n_neighbors,
         compatibility_layout=compatibility_layout,
+        include_vessel_type=include_vessel_type,
     )
 
 
