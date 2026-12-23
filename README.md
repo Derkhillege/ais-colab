@@ -96,16 +96,48 @@ To run the tests you need to have 7z command line tool installed on your system
 
 Install the dependencies and compile the C++ extension in editable mode:
 ```bash
-# Sync python dependencies
-uv sync
+# Install the exact dependency set recorded in uv.lock
+uv sync --locked
 
-# Compile the C++ extension and install the package
-uv pip install -e .
+# Install the package itself with pip, without touching that dependency set
+uv pip install -e . --no-deps
 
-# running tests
+# Run the tests
 uv run pytest tests/
 ```
 *(Alternatively, run `bash compile_and_test.sh` to compile the extensions and run the full test suite).*
+
+Both flags matter:
+
+* `uv sync --locked` installs exactly what `uv.lock` records and **fails** if the
+  lock is stale, rather than quietly re-resolving. `uv sync` on its own already
+  installs this project in editable mode and compiles the CGAL extension, because
+  `pyproject.toml` sets `[tool.uv] package = true`.
+* `uv pip install -e . --no-deps` shows that the repository is pip-installable.
+  The `--no-deps` is not decoration. `uv pip install` resolves from
+  `pyproject.toml`, never from `uv.lock`, and `pyproject.toml` declares only
+  lower bounds (`pandas>=2.3.3`, `pyarrow>=22.0.0`). Run into an environment
+  that already holds the locked set it is harmless, because 2.3.3 satisfies
+  `>=2.3.3` — but run into an empty one, which is what happens if you install
+  with pip *instead of* `uv sync`, it resolves those floors to the newest
+  releases and installs pandas 3.x and pyarrow 26.x. That breaks
+  `ais-shader convert csv` and `ais-shader convert ndjson`, which die before
+  writing anything.
+
+If you suspect the environment is wrong, check what is actually installed:
+
+```bash
+uv run python -c "import pandas, pyarrow; print(pandas.__version__, pyarrow.__version__)"
+```
+
+`uv.lock` currently records pandas 2.3.3 and pyarrow 22.0.0. The symptom of a
+re-resolved environment is that three tests in `tests/test_csv.py` and one in
+`tests/test_ndjson.py` fail with
+`pyarrow.lib.ArrowInvalid: Could not convert <object object ...>`. That is the
+environment rather than a regression; `uv sync --locked` restores it.
+
+To move to newer dependencies, do it deliberately: `uv lock --upgrade`, then
+commit the resulting `uv.lock` so the change is recorded.
 
 ## Usage
 
@@ -268,8 +300,10 @@ To view the raw data or high-resolution exports:
 
 ## Documentation
 - [Architecture & Design](docs/architecture.md): Details on the technology stack, partitioning strategy, and known issues.
+- [Behavioral UMAP & Anomaly Detection](docs/behavior_umap.md): Multi-step 10-minute behavioral window extraction, UMAP 0.6+, `fast-hdbscan`/joblib/Dask scaling, precomputed KNN, and time-dependent `AlignedUMAP`.
 - [Inland Vessel Encounter Methodology](docs/encounter_methodology.md): Spatio-temporal encounter detection, stationary ship handling, Frenet-Serret fairway coordinate kinematics, and dynamic time series playback.
 - [Passage Line Crossing Methodology](docs/crossing_methodology.md): Passage gate intersections, lateral bin profiles, and crossing velocities.
+- [Design System](docs/design/README.md): Colour tokens (density ramps, vessel groups, encounter types, map features) and typography for maps, figures and dashboards; machine-readable in `docs/design/tokens.json`.
 - **Pipeline Schematic**:
   ![Pipeline Schematic](docs/pipeline.svg)
 

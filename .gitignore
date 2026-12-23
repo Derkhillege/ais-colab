@@ -1,6 +1,11 @@
 rendered/
 rendered_debug/
 output_encounters/
+/data/
+
+examples/data/euris_crawl*.ndjson
+examples/data/volkerak*.geoparquet
+examples/data/euris_crawl_*.geoparquet
 
 .venv/
 __pycache__/
@@ -175,9 +180,14 @@ __marimo__/
 # Local databases and logs
 mlflow.db
 *.log
+logs/
 
 # Snellius local test runners
 scripts/snellius/process_rws.sh
 
 # Generated visualization images
 docs/images/hilbert_spaces.png
+
+# Local dev container config
+.devcontainer/local/
+.env.local
