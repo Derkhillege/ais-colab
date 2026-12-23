@@ -25,7 +25,7 @@ import dask
 import dask.dataframe as dd
 import geopandas as gpd
 
-from .dask_utils import create_dask_client
+from .dask_utils import get_dask_client
 import joblib
 import matplotlib
 matplotlib.use("Agg")
@@ -296,7 +296,7 @@ def run_extract_windows(
     out_path = Path(output_file)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    cluster, client = create_dask_client(
+    client = get_dask_client(
         scheduler=scheduler,
         cluster_type=cluster_type,
         n_workers=n_workers,
@@ -306,6 +306,7 @@ def run_extract_windows(
         queue=queue,
         interface=interface,
     )
+    cluster = client.cluster  # set for clusters started here, None for --scheduler
     try:
         df = extract_behavior_windows(
             input_file=input_file,
