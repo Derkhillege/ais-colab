@@ -165,3 +165,15 @@ def test_las_header_fields(tmp_path: Path):
     vlr_count, point_format, record_length, n_points = struct.unpack_from("<IBHI", header, 100)
     assert (vlr_count, point_format, record_length, n_points) == (0, 2, 26, 1000)
     assert struct.unpack_from("<I", header, 96)[0] == 227
+
+
+@pytest.mark.parametrize("column, value", [("heading", 511.0), ("cog", 360.0)])
+def test_unavailable_angles_give_no_drift(tmp_path: Path, column: str, value: float):
+    points = _make_synthetic_ais_points(n_vessels=1, pings_per_vessel=6)
+    points[column] = value
+    path = tmp_path / "points.parquet"
+    points.to_parquet(path, index=False)
+
+    windows = extract_behavior_windows(path)
+    assert windows["drift_angle_mean"].tolist() == [0.0]
+    assert windows["drift_angle_max"].tolist() == [0.0]

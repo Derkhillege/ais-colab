@@ -159,7 +159,10 @@ def extract_behavior_windows(
     ddf["abs_rot"] = ddf["turn_rate_from_cog"].abs().clip(upper=10.0)
     ddf["abs_accel"] = ddf["acceleration_mps2"].abs().clip(upper=2.0)
 
-    heading_diff = (ddf["heading"] - ddf["cog"] + 180.0) % 360.0 - 180.0
+    # AIS uses 511 (heading) and 360 (COG) for "not available"; those are not angles
+    heading = ddf["heading"].where((ddf["heading"] >= 0) & (ddf["heading"] < 360))
+    cog = ddf["cog"].where((ddf["cog"] >= 0) & (ddf["cog"] < 360))
+    heading_diff = (heading - cog + 180.0) % 360.0 - 180.0
     ddf["drift_angle"] = heading_diff.abs()
 
     logger.info("Computing distributed groupby aggregations...")
