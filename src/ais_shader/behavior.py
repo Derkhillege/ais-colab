@@ -14,14 +14,14 @@ Workflow (explicit multi-step pipeline):
 """
 
 import logging
-import os
 import time
 from pathlib import Path
 from typing import Optional
 
 import dask.dataframe as dd
-from dask.distributed import Client, LocalCluster
 import geopandas as gpd
+
+from .dask_utils import create_dask_client
 import joblib
 import matplotlib
 matplotlib.use("Agg")
@@ -30,7 +30,8 @@ import numpy as np
 import pandas as pd
 import pyarrow.dataset as pds
 from shapely.geometry import LineString, Point
-from sklearn.cluster import AgglomerativeClustering, HDBSCAN
+import fast_hdbscan
+from sklearn.cluster import AgglomerativeClustering
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import KNeighborsClassifier, LocalOutlierFactor, kneighbors_graph
 from sklearn.preprocessing import StandardScaler
@@ -106,57 +107,6 @@ def haversine_np(lon1, lat1, lon2, lat2):
     a = np.sin(dlat / 2.0) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2.0) ** 2
     c = 2 * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
     return 6367000.0 * c
-
-
-def _create_dask_client(
-    scheduler: Optional[str] = None,
-    cluster_type: str = "local",
-    n_workers: int = 4,
-    cores_per_worker: int = 16,
-    memory_per_worker: str = "28GB",
-    walltime: str = "01:00:00",
-    queue: str = "rome",
-    interface: str = "ib0",
-) -> tuple[Optional[object], Client]:
-    """Create a Dask client from a scheduler URL, SLURMCluster, or LocalCluster."""
-    if scheduler:
-        return None, Client(scheduler)
-    if cluster_type == "slurm":
-        try:
-            from dask_jobqueue import SLURMCluster
-        except ImportError as exc:
-            raise ImportError(
-                "dask-jobqueue is required for cluster_type='slurm'. "
-                "Install it with `pip install ais-shader[slurm]` or `uv sync --extra slurm`."
-            ) from exc
-
-        os.makedirs("logs/dask_slurm", exist_ok=True)
-        logger.info(
-            "Launching SLURMCluster (queue=%s, workers=%d, cores=%d, mem=%s, walltime=%s)...",
-            queue, n_workers, cores_per_worker, memory_per_worker, walltime,
-        )
-        cluster = SLURMCluster(
-            queue=queue,
-            cores=cores_per_worker,
-            memory=memory_per_worker,
-            walltime=walltime,
-            interface=interface,
-            log_directory="logs/dask_slurm",
-            job_extra_directives=[
-                "--output=logs/dask_slurm/dask_worker_%j.out",
-                "--error=logs/dask_slurm/dask_worker_%j.err",
-            ],
-        )
-        cluster.scale(jobs=n_workers)
-        client = Client(cluster)
-        logger.info("Waiting for at least 1 Slurm worker to register...")
-        client.wait_for_workers(1, timeout=180)
-        logger.info("Connected Slurm workers: %d", len(client.scheduler_info()["workers"]))
-        return cluster, client
-    if cluster_type == "local":
-        cluster = LocalCluster()
-        return cluster, Client(cluster)
-    raise ValueError(f"Unsupported cluster_type: {cluster_type!r}. Expected 'local' or 'slurm'.")
 
 
 def extract_behavior_windows(
@@ -310,7 +260,7 @@ def run_extract_windows(
     out_path = Path(output_file)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    cluster, client = _create_dask_client(
+    cluster, client = create_dask_client(
         scheduler=scheduler,
         cluster_type=cluster_type,
         n_workers=n_workers,
@@ -499,31 +449,16 @@ def run_umap_and_anomalies(
         eff_min_cluster_size = max(min_cluster_size, int(0.005 * len(fit_coords_64))) if len(fit_coords_64) > 50_000 else min_cluster_size
         eff_min_samples = max(min_samples, int(0.0002 * len(fit_coords_64))) if len(fit_coords_64) > 50_000 else min_samples
         selection_method = "leaf" if len(fit_coords_64) > 50_000 else "eom"
-        try:
-            import fast_hdbscan
-            logger.info(
-                "Running parallel fast_hdbscan (mcs=%d, ms=%d, method=%s)...",
-                eff_min_cluster_size, eff_min_samples, selection_method,
-            )
-            hdb = fast_hdbscan.HDBSCAN(
-                min_cluster_size=eff_min_cluster_size,
-                min_samples=eff_min_samples,
-                cluster_selection_method=selection_method,
-            )
-            fit_clusters = hdb.fit_predict(fit_coords_64)
-        except ImportError:
-            logger.info(
-                "Running Hierarchical Density-Based Clustering (sklearn HDBSCAN, mcs=%d, ms=%d, method=%s, n_jobs=-1)...",
-                eff_min_cluster_size, eff_min_samples, selection_method,
-            )
-            hdb = HDBSCAN(
-                min_cluster_size=eff_min_cluster_size,
-                min_samples=eff_min_samples,
-                cluster_selection_method=selection_method,
-                n_jobs=-1,
-                copy=True,
-            )
-            fit_clusters = hdb.fit_predict(fit_coords_64)
+        logger.info(
+            "Running parallel fast_hdbscan (mcs=%d, ms=%d, method=%s)...",
+            eff_min_cluster_size, eff_min_samples, selection_method,
+        )
+        hdb = fast_hdbscan.HDBSCAN(
+            min_cluster_size=eff_min_cluster_size,
+            min_samples=eff_min_samples,
+            cluster_selection_method=selection_method,
+        )
+        fit_clusters = hdb.fit_predict(fit_coords_64)
         # Assign remaining noise (-1) points to nearest dense cluster core when leaf selection leaves unclustered points
         non_noise = fit_clusters >= 0
         if non_noise.any() and (~non_noise).any() and len(fit_coords_64) > 50_000:
