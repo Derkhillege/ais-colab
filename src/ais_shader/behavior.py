@@ -1,7 +1,8 @@
 """AIS 10-minute direction-agnostic behavior, UMAP embedding & anomaly detection.
 
 Based on methodology by Jessica van den Heuvel (MSc Thesis, TU Delft, 2024),
-Van Engelen (2023), and Rong et al. (2024).
+Van Engelen (2023), and Rong et al. (2024), and on work by Solange van der
+Werff (TU Delft).
 
 Workflow (explicit multi-step pipeline):
 1. ``ais-shader trajectory compute``: compute per-point kinematics
