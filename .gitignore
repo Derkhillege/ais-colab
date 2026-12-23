@@ -180,6 +180,7 @@ __marimo__/
 # Local databases and logs
 mlflow.db
 *.log
+logs/
 
 # Snellius local test runners
 scripts/snellius/process_rws.sh
