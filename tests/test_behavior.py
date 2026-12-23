@@ -10,6 +10,7 @@ from shapely.geometry import box
 
 from ais_shader.behavior import (
     BEHAVIOR_FEATURE_COLS,
+    _resolve_lof_contamination,
     compute_and_save_knn,
     extract_behavior_windows,
     haversine_np,
@@ -266,3 +267,9 @@ def test_knn_file_must_match_features_and_data(tmp_path: Path):
     windows.assign(sog_mean=windows["sog_mean"] + 1).to_parquet(changed, index=False)
     with pytest.raises(ValueError, match="different data"):
         run_umap_behavior(changed, tmp_path / "out", knn_file=knn, plot=False)
+
+
+def test_lof_contamination_can_be_set_for_large_fits():
+    assert _resolve_lof_contamination(0.015, 100_000, None) == 0.002
+    assert _resolve_lof_contamination(0.015, 1_000, None) == 0.015
+    assert _resolve_lof_contamination(0.015, 100_000, 0.05) == 0.05

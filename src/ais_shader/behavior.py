@@ -426,6 +426,13 @@ def _batched_predict_and_score(model, X: np.ndarray, batch_size: int) -> tuple[n
     return preds, scores
 
 
+def _resolve_lof_contamination(contamination: float, n_fit: int, lof_contamination: Optional[float]) -> float:
+    """LOF contamination: the explicit value, else ``contamination`` capped at 0.002 for large fit sets."""
+    if lof_contamination is not None:
+        return lof_contamination
+    return min(contamination, 0.002) if n_fit > 50_000 else contamination
+
+
 def run_umap_and_anomalies(
     df: pd.DataFrame,
     cluster_method: str = "hdbscan",
@@ -443,6 +450,7 @@ def run_umap_and_anomalies(
     precomputed_knn: Optional[tuple] = None,
     return_model: bool = False,
     random_state: int = 42,
+    lof_contamination: Optional[float] = None,
 ):
     """Run UMAP embedding, hierarchical clustering, and LOF/IsolationForest anomaly detection.
 
@@ -544,7 +552,7 @@ def run_umap_and_anomalies(
         out["cluster"] = fit_clusters
 
     lof_neighbors = min(100 if len(fit_coords_64) > 50_000 else 20, max(1, len(fit_coords_64) - 1))
-    lof_contamination = min(contamination, 0.002) if len(fit_coords_64) > 50_000 else contamination
+    lof_contamination = _resolve_lof_contamination(contamination, len(fit_coords_64), lof_contamination)
     logger.info("Running Local Outlier Factor on 2D UMAP space (n_neighbors=%d, contamination=%s, n_jobs=-1)...", lof_neighbors, lof_contamination)
     lof_novelty = LocalOutlierFactor(n_neighbors=lof_neighbors, contamination=lof_contamination, novelty=True, n_jobs=-1)
     lof_novelty.fit(fit_coords_64)
@@ -788,6 +796,7 @@ def run_umap_behavior(
     save_model: Optional[Path | str] = None,
     model_file: Optional[Path | str] = None,
     plot: bool = True,
+    lof_contamination: Optional[float] = None,
 ) -> gpd.GeoDataFrame:
     """Run UMAP clustering and anomaly detection on a prepared behavioral windows Parquet file."""
     out_dir = Path(output_dir)
@@ -816,6 +825,7 @@ def run_umap_behavior(
             by_vessel_category=by_vessel_category,
             include_vessel_type=include_vessel_type,
             precomputed_knn=precomputed_knn,
+            lof_contamination=lof_contamination,
             return_model=(save_model is not None),
         )
         if save_model is not None:

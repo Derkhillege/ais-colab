@@ -1195,7 +1195,13 @@ def behavior_compute_knn(windows_file, output_file, n_neighbors, compatibility_l
     "--contamination",
     type=float,
     default=0.015,
-    help="Contamination fraction for LOF and IsolationForest (default: 0.015).",
+    help="Contamination fraction for IsolationForest and LOF (default: 0.015).",
+)
+@click.option(
+    "--lof-contamination",
+    type=float,
+    default=None,
+    help="Contamination for LOF. Default: --contamination, capped at 0.002 when fitting on more than 50000 windows.",
 )
 @click.option(
     "--fit-sample-size",
@@ -1249,6 +1255,7 @@ def behavior_umap(
     cluster_method,
     n_clusters,
     contamination,
+    lof_contamination,
     fit_sample_size,
     compatibility_layout,
     by_vessel_category,
@@ -1268,6 +1275,7 @@ def behavior_umap(
         cluster_method=cluster_method,
         n_clusters=n_clusters,
         contamination=contamination,
+        lof_contamination=lof_contamination,
         fit_sample_size=fit_sample_size,
         compatibility_layout=compatibility_layout,
         by_vessel_category=by_vessel_category,

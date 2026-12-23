@@ -31,6 +31,7 @@ Each step fails fast if required upstream columns are missing—no implicit fall
 
 ### Scaling Notes
 
+- **LOF contamination:** when fitting on more than 50,000 windows, LOF uses at most 0.002 unless `--lof-contamination` is given. IsolationForest always uses `--contamination`.
 - **Subsampled fit + batched transform (`--fit-sample-size`):** When a window dataset exceeds `--fit-sample-size` (default `100,000`) and `--knn-file` is not used, UMAP, clustering, `LocalOutlierFactor(novelty=True)`, and `IsolationForest` are fitted on the subsample and applied to the full dataset in batches of `100,000` rows.
 - **Cross-month model reuse (`--save-model` / `--model-file`):** Fit once on a reference month (saving `umap_model.joblib`) and transform subsequent months into the same 2D UMAP, cluster, and anomaly space without re-fitting.
 - **`fast-hdbscan` vs `sklearn.cluster.HDBSCAN`:** `fast-hdbscan` runs the full Boruvka KD-tree in parallel via Numba and completes 1M+ 2D points in seconds; `sklearn.cluster.HDBSCAN(n_jobs=-1)` parallelizes only the neighbor/core-distance step via `joblib` (`loky`).
