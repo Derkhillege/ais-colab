@@ -1,3 +1,4 @@
+import struct
 from pathlib import Path
 
 import geopandas as gpd
@@ -15,7 +16,7 @@ from ais_shader.behavior import (
     run_umap_and_anomalies,
     run_umap_behavior,
 )
-from ais_shader.pointcloud import export_behavior_pointcloud
+from ais_shader.pointcloud import export_behavior_pointcloud, write_las
 
 
 def _make_synthetic_ais_points(n_vessels: int = 8, pings_per_vessel: int = 8) -> pd.DataFrame:
@@ -156,3 +157,11 @@ def test_precomputed_knn_and_model_reuse_and_aligned_umap(tmp_path: Path):
     ply_path = export_behavior_pointcloud(m1_parquet, tmp_path / "m01_umap.ply", space="umap", color_by="cluster")
     assert las_path.exists() and las_path.read_bytes()[:4] == b"LASF"
     assert ply_path.exists() and ply_path.read_bytes().startswith(b"ply\n")
+
+
+def test_las_header_fields(tmp_path: Path):
+    path = write_las(tmp_path / "p.las", positions=np.zeros((1000, 3)), rgb_colors=np.zeros((1000, 3)))
+    header = path.read_bytes()[:227]
+    vlr_count, point_format, record_length, n_points = struct.unpack_from("<IBHI", header, 100)
+    assert (vlr_count, point_format, record_length, n_points) == (0, 2, 26, 1000)
+    assert struct.unpack_from("<I", header, 96)[0] == 227

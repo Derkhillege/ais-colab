@@ -143,7 +143,7 @@ def write_las(
     struct.pack_into("<32s32s", header, 26, b"ais-shader", b"ais-shader pointcloud")
     struct.pack_into("<HH", header, 90, 1, 2025)
     struct.pack_into("<HI", header, 94, header_size, header_size)
-    struct.pack_into("<IBHI", header, 98, 0, 2, record_length, n_points)
+    struct.pack_into("<IBHI", header, 100, 0, 2, record_length, n_points)
     struct.pack_into("<5I", header, 111, n_points, 0, 0, 0, 0)
     struct.pack_into("<3d", header, 131, *scale_xyz)
     struct.pack_into("<3d", header, 155, *offset_xyz)
