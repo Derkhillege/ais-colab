@@ -454,9 +454,7 @@ def compute(input_file, output_file, vessel_id_col, time_col, x_col, y_col, sche
     """
     output_file = output_file or _default_output_path(input_file, "-trajectorized.geoparquet")
 
-    client = get_dask_client(scheduler)
-
-    try:
+    with get_dask_client(scheduler):
         logger.info(f"Reading input from {input_file}...")
         read_kwargs = {
             "gather_spatial_partitions": False,
@@ -518,8 +516,6 @@ def compute(input_file, output_file, vessel_id_col, time_col, x_col, y_col, sche
         res_ddf = res_ddf.reset_index(drop=True)
         res_ddf.to_parquet(output_file, overwrite=True)
         logger.info("Trajectorization complete!")
-    finally:
-        client.close()
 
 
 @trajectory.command(name="to-linestring")
@@ -1105,10 +1101,8 @@ def behavior_extract_windows(
     """
     Extract 10-minute behavioral window features from trajectorized AIS Parquet.
     """
-    run_extract_windows(
-        input_file=input_file,
-        output_file=output_file,
-        scheduler=scheduler,
+    with get_dask_client(
+        scheduler,
         cluster_type=cluster_type,
         n_workers=n_workers,
         cores_per_worker=cores_per_worker,
@@ -1116,12 +1110,16 @@ def behavior_extract_windows(
         walltime=walltime,
         queue=queue,
         interface=interface,
-        polygons_file=polygons_file,
-        window=window,
-        min_pings=min_pings,
-        vessel_id_col=vessel_id_col,
-        time_col=time_col,
-    )
+    ):
+        run_extract_windows(
+            input_file=input_file,
+            output_file=output_file,
+            polygons_file=polygons_file,
+            window=window,
+            min_pings=min_pings,
+            vessel_id_col=vessel_id_col,
+            time_col=time_col,
+        )
 
 
 @behavior.command(name="compute-knn")

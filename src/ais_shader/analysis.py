@@ -178,180 +178,177 @@ def run_passage_analysis(
     """
     Run the passage analysis using Dask with performance profiling.
     """
-    # Held for the whole run: the Client is kept referenced so the local
-    # cluster is not torn down mid-computation.
-    client = get_dask_client(scheduler)  # noqa: F841
-
-    # Load passage lines into the metric working CRS and pre-calculate each
-    # line's own start->end vector, which fixes the up/down direction convention.
-    logger.info(f"Loading passage lines from {passage_file}...")
-    passage_lines = add_line_direction_vectors(to_metric_crs(read_vector(passage_file)))
+    with get_dask_client(scheduler):
+        # Load passage lines into the metric working CRS and pre-calculate each
+        # line's own start->end vector, which fixes the up/down direction convention.
+        logger.info(f"Loading passage lines from {passage_file}...")
+        passage_lines = add_line_direction_vectors(to_metric_crs(read_vector(passage_file)))
     
-    # Get total bounds of passage lines for pre-filtering
-    minx, miny, maxx, maxy = passage_lines.total_bounds
+        # Get total bounds of passage lines for pre-filtering
+        minx, miny, maxx, maxy = passage_lines.total_bounds
     
-    # Read AIS data
-    logger.info(f"Reading AIS Parquet directory from {ais_dir}...")
-    ddf = dd.read_parquet(ais_dir)
-    logger.info(f"Total partitions: {ddf.npartitions}")
+        # Read AIS data
+        logger.info(f"Reading AIS Parquet directory from {ais_dir}...")
+        ddf = dd.read_parquet(ais_dir)
+        logger.info(f"Total partitions: {ddf.npartitions}")
     
-    # Process crossings with Dask performance report
-    # Ensure output directory exists before generating report
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    report_path = output_file.parent / f"{output_file.stem}-dask-report.html"
-    logger.info(f"Computing crossings per partition and saving performance report to {report_path}...")
-    meta = pd.DataFrame(columns=CROSSING_COLS)
-    with performance_report(filename=str(report_path)):
-        crossings_df = ddf.map_partitions(
-            process_partition,
-            passage_lines_gdf=passage_lines,
-            minx=minx,
-            miny=miny,
-            maxx=maxx,
-            maxy=maxy,
-            max_time_gap_seconds=max_time_gap,
-            meta=meta
-        ).compute()
+        # Process crossings with Dask performance report
+        # Ensure output directory exists before generating report
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        report_path = output_file.parent / f"{output_file.stem}-dask-report.html"
+        logger.info(f"Computing crossings per partition and saving performance report to {report_path}...")
+        meta = pd.DataFrame(columns=CROSSING_COLS)
+        with performance_report(filename=str(report_path)):
+            crossings_df = ddf.map_partitions(
+                process_partition,
+                passage_lines_gdf=passage_lines,
+                minx=minx,
+                miny=miny,
+                maxx=maxx,
+                maxy=maxy,
+                max_time_gap_seconds=max_time_gap,
+                meta=meta
+            ).compute()
     
-    logger.info(f"Found {len(crossings_df)} crossings.")
+        logger.info(f"Found {len(crossings_df)} crossings.")
     
-    # Filter passage lines to only those with crossings
-    logger.info("Filtering out passage lines with no crossings...")
-    active_passage_ids = crossings_df['PassageId'].unique()
-    passage_lines = passage_lines[passage_lines['PassageId'].isin(active_passage_ids)].copy()
+        # Filter passage lines to only those with crossings
+        logger.info("Filtering out passage lines with no crossings...")
+        active_passage_ids = crossings_df['PassageId'].unique()
+        passage_lines = passage_lines[passage_lines['PassageId'].isin(active_passage_ids)].copy()
     
-    if len(passage_lines) == 0:
-        logger.warning("No passage lines had crossings in the dataset!")
-        return
+        if len(passage_lines) == 0:
+            logger.warning("No passage lines had crossings in the dataset!")
+            return
         
-    # --- Calculate overall frequencies and median speeds per PassageId and direction ---
-    logger.info("Aggregating overall frequencies and median speeds per direction...")
-    overall_stats = crossings_df.groupby(['PassageId', 'direction'], observed=False).agg(
-        frequency=('speed', 'count'),
-        median_speed=('speed', 'median')
-    ).reset_index()
+        # --- Calculate overall frequencies and median speeds per PassageId and direction ---
+        logger.info("Aggregating overall frequencies and median speeds per direction...")
+        overall_stats = crossings_df.groupby(['PassageId', 'direction'], observed=False).agg(
+            frequency=('speed', 'count'),
+            median_speed=('speed', 'median')
+        ).reset_index()
     
-    # Pivot to get columns: frequency_up, frequency_down, median_speed_up, median_speed_down
-    pivot_df = overall_stats.pivot(index='PassageId', columns='direction')
-    pivot_df.columns = [f"{col[0]}_{col[1]}" for col in pivot_df.columns]
-    pivot_df = pivot_df.reset_index()
+        # Pivot to get columns: frequency_up, frequency_down, median_speed_up, median_speed_down
+        pivot_df = overall_stats.pivot(index='PassageId', columns='direction')
+        pivot_df.columns = [f"{col[0]}_{col[1]}" for col in pivot_df.columns]
+        pivot_df = pivot_df.reset_index()
     
-    # Merge back to original passage lines
-    logger.info("Merging overall stats back to passage lines...")
-    output_gdf = passage_lines.merge(pivot_df, on='PassageId', how='left')
+        # Merge back to original passage lines
+        logger.info("Merging overall stats back to passage lines...")
+        output_gdf = passage_lines.merge(pivot_df, on='PassageId', how='left')
     
-    # Ensure all target overall columns exist in output_gdf
-    for col in ['frequency_up', 'frequency_down', 'median_speed_up', 'median_speed_down']:
-        if col not in output_gdf.columns:
-            output_gdf[col] = np.nan
+        # Ensure all target overall columns exist in output_gdf
+        for col in ['frequency_up', 'frequency_down', 'median_speed_up', 'median_speed_down']:
+            if col not in output_gdf.columns:
+                output_gdf[col] = np.nan
             
-    # Fill NAs
-    output_gdf['frequency_up'] = output_gdf['frequency_up'].fillna(0).astype(int)
-    output_gdf['frequency_down'] = output_gdf['frequency_down'].fillna(0).astype(int)
-    output_gdf['median_speed_up'] = output_gdf['median_speed_up'].fillna(0.0)
-    output_gdf['median_speed_down'] = output_gdf['median_speed_down'].fillna(0.0)
+        # Fill NAs
+        output_gdf['frequency_up'] = output_gdf['frequency_up'].fillna(0).astype(int)
+        output_gdf['frequency_down'] = output_gdf['frequency_down'].fillna(0).astype(int)
+        output_gdf['median_speed_up'] = output_gdf['median_speed_up'].fillna(0.0)
+        output_gdf['median_speed_down'] = output_gdf['median_speed_down'].fillna(0.0)
     
-    # --- Per-location bin segment generation ---
-    logger.info(f"Calculating {N_LOC_BINS}-bin segment statistics...")
-    loc_bins_list = np.linspace(0.0, 1.0, N_LOC_BINS + 1)
-    loc_bin_labels = list(range(N_LOC_BINS))
-    # Clip loc_fraction to [0.0, 1.0 - 1e-9] to handle loc_fraction == 1.0 safely when right=False
-    loc_fraction_clipped = crossings_df['loc_fraction'].clip(0.0, 1.0 - 1e-9)
-    crossings_df['BinIndex'] = pd.cut(loc_fraction_clipped, bins=loc_bins_list, labels=loc_bin_labels, right=False)
+        # --- Per-location bin segment generation ---
+        logger.info(f"Calculating {N_LOC_BINS}-bin segment statistics...")
+        loc_bins_list = np.linspace(0.0, 1.0, N_LOC_BINS + 1)
+        loc_bin_labels = list(range(N_LOC_BINS))
+        # Clip loc_fraction to [0.0, 1.0 - 1e-9] to handle loc_fraction == 1.0 safely when right=False
+        loc_fraction_clipped = crossings_df['loc_fraction'].clip(0.0, 1.0 - 1e-9)
+        crossings_df['BinIndex'] = pd.cut(loc_fraction_clipped, bins=loc_bins_list, labels=loc_bin_labels, right=False)
     
-    # Group by PassageId, BinIndex, and direction
-    stats_df = crossings_df.groupby(['PassageId', 'BinIndex', 'direction'], observed=False).agg(
-        Frequency=('speed', 'count'),
-        MedianSpeed=('speed', 'median')
-    ).reset_index()
+        # Group by PassageId, BinIndex, and direction
+        stats_df = crossings_df.groupby(['PassageId', 'BinIndex', 'direction'], observed=False).agg(
+            Frequency=('speed', 'count'),
+            MedianSpeed=('speed', 'median')
+        ).reset_index()
     
-    # Pivot bin stats to get loc_bin_{i}_{direction} and median_speed_loc_{i}_{direction}
-    if not stats_df.empty:
-        bin_stats_pivot = stats_df.pivot(
-            index='PassageId',
-            columns=['BinIndex', 'direction'],
-            values=['Frequency', 'MedianSpeed']
-        )
-        # Rename columns to: loc_bin_{BinIndex}_{direction} and median_speed_loc_{BinIndex}_{direction}
-        bin_stats_pivot.columns = [
-            f"loc_bin_{col[1]}_{col[2]}" if col[0] == 'Frequency' else f"median_speed_loc_{col[1]}_{col[2]}"
-            for col in bin_stats_pivot.columns
+        # Pivot bin stats to get loc_bin_{i}_{direction} and median_speed_loc_{i}_{direction}
+        if not stats_df.empty:
+            bin_stats_pivot = stats_df.pivot(
+                index='PassageId',
+                columns=['BinIndex', 'direction'],
+                values=['Frequency', 'MedianSpeed']
+            )
+            # Rename columns to: loc_bin_{BinIndex}_{direction} and median_speed_loc_{BinIndex}_{direction}
+            bin_stats_pivot.columns = [
+                f"loc_bin_{col[1]}_{col[2]}" if col[0] == 'Frequency' else f"median_speed_loc_{col[1]}_{col[2]}"
+                for col in bin_stats_pivot.columns
+            ]
+            bin_stats_pivot = bin_stats_pivot.reset_index()
+        
+            # Merge bin_stats_pivot back to output_gdf
+            output_gdf = output_gdf.merge(bin_stats_pivot, on='PassageId', how='left')
+        
+        # Ensure every bin/direction column pair exists in output_gdf and is filled/typed correctly
+        for i in range(N_LOC_BINS):
+            for d in ['up', 'down']:
+                freq_col = f"loc_bin_{i}_{d}"
+                median_col = f"median_speed_loc_{i}_{d}"
+                if freq_col not in output_gdf.columns:
+                    output_gdf[freq_col] = 0
+                else:
+                    output_gdf[freq_col] = output_gdf[freq_col].fillna(0).astype(int)
+            
+                if median_col not in output_gdf.columns:
+                    output_gdf[median_col] = 0.0
+                else:
+                    output_gdf[median_col] = output_gdf[median_col].fillna(0.0)
+
+        # Drop calculated helper vectors from output GeoJSON properties
+        output_gdf = output_gdf.drop(columns=['L_x', 'L_y'])
+    
+        # Reproject back to EPSG:4326 for GIS compatibility
+        logger.info("Reprojecting velocities output back to EPSG:4326...")
+        output_gdf = to_lonlat_crs(output_gdf)
+    
+        # Save main velocities output
+        logger.info(f"Saving main velocities results to {output_file}...")
+        write_vector(output_gdf, output_file)
+        
+        # Filter to segments with crossings
+        stats_df = stats_df[stats_df['Frequency'] > 0].copy()
+    
+        # Pre-map passage lines geometries and lengths in EPSG:3857 for accurate segment interpolation
+        passage_geoms_3857 = {
+            row['PassageId']: row['geometry']
+            for _, row in passage_lines.iterrows()
+        }
+        if 'Length' in passage_lines.columns:
+            passage_lengths = {
+                row['PassageId']: float(row['Length'])
+                for _, row in passage_lines.iterrows()
+            }
+        else:
+            passage_lengths = {
+                row['PassageId']: float(row['geometry'].length)
+                for _, row in passage_lines.iterrows()
+            }
+    
+        # Map ProfileLength into stats_df
+        stats_df['ProfileLength'] = stats_df['PassageId'].map(passage_lengths)
+    
+        logger.info("Generating physical LineString geometries for active bin segments...")
+        segment_geoms_3857 = [
+            bin_segment_geometry(passage_geoms_3857[row['PassageId']], int(row['BinIndex']))
+            for _, row in stats_df.iterrows()
         ]
-        bin_stats_pivot = bin_stats_pivot.reset_index()
-        
-        # Merge bin_stats_pivot back to output_gdf
-        output_gdf = output_gdf.merge(bin_stats_pivot, on='PassageId', how='left')
-        
-    # Ensure every bin/direction column pair exists in output_gdf and is filled/typed correctly
-    for i in range(N_LOC_BINS):
-        for d in ['up', 'down']:
-            freq_col = f"loc_bin_{i}_{d}"
-            median_col = f"median_speed_loc_{i}_{d}"
-            if freq_col not in output_gdf.columns:
-                output_gdf[freq_col] = 0
-            else:
-                output_gdf[freq_col] = output_gdf[freq_col].fillna(0).astype(int)
-            
-            if median_col not in output_gdf.columns:
-                output_gdf[median_col] = 0.0
-            else:
-                output_gdf[median_col] = output_gdf[median_col].fillna(0.0)
+    
+        stats_gdf_3857 = gpd.GeoDataFrame(
+            stats_df,
+            geometry=segment_geoms_3857,
+            crs="EPSG:3857"
+        )
+    
+        # Reproject to EPSG:4326 for final output
+        stats_gdf_4326 = to_lonlat_crs(stats_gdf_3857)
+        stats_gdf_4326 = stats_gdf_4326.rename(columns={'direction': 'Direction'})
+        stats_gdf_4326['MedianSpeed'] = stats_gdf_4326['MedianSpeed'].fillna(0.0)
+        stats_gdf_4326['ProfileLength'] = stats_gdf_4326['ProfileLength'].fillna(0.0)
+        stats_gdf_4326['BinWidth'] = stats_gdf_4326['ProfileLength'] / N_LOC_BINS
+    
+        # Save segments output next to output_file with matching stem
+        segments_output_file = output_file.parent / f"{output_file.stem}_bin_segments.geojson"
+        logger.info(f"Saving bin segments results to {segments_output_file}...")
+        write_vector(stats_gdf_4326, segments_output_file)
 
-    # Drop calculated helper vectors from output GeoJSON properties
-    output_gdf = output_gdf.drop(columns=['L_x', 'L_y'])
-    
-    # Reproject back to EPSG:4326 for GIS compatibility
-    logger.info("Reprojecting velocities output back to EPSG:4326...")
-    output_gdf = to_lonlat_crs(output_gdf)
-    
-    # Save main velocities output
-    logger.info(f"Saving main velocities results to {output_file}...")
-    write_vector(output_gdf, output_file)
-        
-    # Filter to segments with crossings
-    stats_df = stats_df[stats_df['Frequency'] > 0].copy()
-    
-    # Pre-map passage lines geometries and lengths in EPSG:3857 for accurate segment interpolation
-    passage_geoms_3857 = {
-        row['PassageId']: row['geometry']
-        for _, row in passage_lines.iterrows()
-    }
-    if 'Length' in passage_lines.columns:
-        passage_lengths = {
-            row['PassageId']: float(row['Length'])
-            for _, row in passage_lines.iterrows()
-        }
-    else:
-        passage_lengths = {
-            row['PassageId']: float(row['geometry'].length)
-            for _, row in passage_lines.iterrows()
-        }
-    
-    # Map ProfileLength into stats_df
-    stats_df['ProfileLength'] = stats_df['PassageId'].map(passage_lengths)
-    
-    logger.info("Generating physical LineString geometries for active bin segments...")
-    segment_geoms_3857 = [
-        bin_segment_geometry(passage_geoms_3857[row['PassageId']], int(row['BinIndex']))
-        for _, row in stats_df.iterrows()
-    ]
-    
-    stats_gdf_3857 = gpd.GeoDataFrame(
-        stats_df,
-        geometry=segment_geoms_3857,
-        crs="EPSG:3857"
-    )
-    
-    # Reproject to EPSG:4326 for final output
-    stats_gdf_4326 = to_lonlat_crs(stats_gdf_3857)
-    stats_gdf_4326 = stats_gdf_4326.rename(columns={'direction': 'Direction'})
-    stats_gdf_4326['MedianSpeed'] = stats_gdf_4326['MedianSpeed'].fillna(0.0)
-    stats_gdf_4326['ProfileLength'] = stats_gdf_4326['ProfileLength'].fillna(0.0)
-    stats_gdf_4326['BinWidth'] = stats_gdf_4326['ProfileLength'] / N_LOC_BINS
-    
-    # Save segments output next to output_file with matching stem
-    segments_output_file = output_file.parent / f"{output_file.stem}_bin_segments.geojson"
-    logger.info(f"Saving bin segments results to {segments_output_file}...")
-    write_vector(stats_gdf_4326, segments_output_file)
-
-    logger.info("Analysis and segment generation complete!")
+        logger.info("Analysis and segment generation complete!")

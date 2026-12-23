@@ -2,13 +2,15 @@
 
 import logging
 import os
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 from dask.distributed import Client
 
 logger = logging.getLogger(__name__)
 
 
+@contextmanager
 def get_dask_client(
     scheduler: Optional[str] = None,
     local_fallback: bool = True,
@@ -19,12 +21,13 @@ def get_dask_client(
     walltime: str = "01:00:00",
     queue: str = "rome",
     interface: str = "ib0",
-) -> Optional[Client]:
-    """Connect to a Dask scheduler, or start a Slurm or local cluster.
+) -> Iterator[Optional[Client]]:
+    """Yield a client for a Dask scheduler, a Slurm cluster or a local cluster.
 
-    With ``local_fallback=False`` and no scheduler or Slurm cluster requested,
-    return None so that optional Dask pipelines run in-process.
-    A Slurm cluster is available as ``client.cluster``; close it with the client.
+    On exit the client is closed, together with any cluster started here; a
+    cluster behind ``scheduler`` keeps running. With ``local_fallback=False``
+    and no scheduler or Slurm cluster requested, yield None so that optional
+    Dask pipelines run in-process.
     """
     if scheduler:
         logger.info("Connecting to Dask scheduler at %s...", scheduler)
@@ -66,6 +69,14 @@ def get_dask_client(
         logger.info("Starting Local Dask Client...")
         client = Client()
     else:
-        return None
+        yield None
+        return
+
     logger.info("Dask dashboard: %s", client.dashboard_link)
-    return client
+    cluster = None if scheduler else client.cluster
+    try:
+        yield client
+    finally:
+        client.close()
+        if cluster is not None:
+            cluster.close()

@@ -1200,88 +1200,85 @@ def run_encounter_detection(
     """CLI/script entry point: detect_encounters, reading and writing GeoParquet files."""
     if event_file is not None:
         timeseries_file = event_file
-    # Dask is optional here: without a scheduler address the pipeline runs
-    # in-process rather than spinning up a local cluster.
-    client = get_dask_client(scheduler, local_fallback=False)
+    with get_dask_client(scheduler, local_fallback=False) as client:
+        logger.info(f"Loading segments from {segments_file}...")
+        segments_gdf = gpd.read_parquet(segments_file)
 
-    logger.info(f"Loading segments from {segments_file}...")
-    segments_gdf = gpd.read_parquet(segments_file)
+        if 'segment_end_time' not in segments_gdf.columns and 'segment_duration_s' in segments_gdf.columns:
+            segments_gdf['segment_end_time'] = to_utc_datetime(segments_gdf['segment_start_time']) + pd.to_timedelta(segments_gdf['segment_duration_s'], unit='s')
 
-    if 'segment_end_time' not in segments_gdf.columns and 'segment_duration_s' in segments_gdf.columns:
-        segments_gdf['segment_end_time'] = to_utc_datetime(segments_gdf['segment_start_time']) + pd.to_timedelta(segments_gdf['segment_duration_s'], unit='s')
+        start_ts = to_utc_datetime(start_time) if start_time is not None else None
+        end_ts = to_utc_datetime(end_time) if end_time is not None else None
 
-    start_ts = to_utc_datetime(start_time) if start_time is not None else None
-    end_ts = to_utc_datetime(end_time) if end_time is not None else None
+        if start_ts is not None:
+            segments_gdf['segment_start_time'] = to_utc_datetime(segments_gdf['segment_start_time'])
+            if 'segment_end_time' in segments_gdf.columns:
+                segments_gdf['segment_end_time'] = to_utc_datetime(segments_gdf['segment_end_time'])
+                segments_gdf = segments_gdf[segments_gdf['segment_end_time'] >= start_ts]
+            else:
+                segments_gdf = segments_gdf[segments_gdf['segment_start_time'] >= start_ts]
+            logger.info(f"Filtered segments by end_time >= {start_ts}: {len(segments_gdf):,} segments remaining.")
 
-    if start_ts is not None:
-        segments_gdf['segment_start_time'] = to_utc_datetime(segments_gdf['segment_start_time'])
-        if 'segment_end_time' in segments_gdf.columns:
-            segments_gdf['segment_end_time'] = to_utc_datetime(segments_gdf['segment_end_time'])
-            segments_gdf = segments_gdf[segments_gdf['segment_end_time'] >= start_ts]
-        else:
-            segments_gdf = segments_gdf[segments_gdf['segment_start_time'] >= start_ts]
-        logger.info(f"Filtered segments by end_time >= {start_ts}: {len(segments_gdf):,} segments remaining.")
+        if end_ts is not None:
+            segments_gdf['segment_start_time'] = to_utc_datetime(segments_gdf['segment_start_time'])
+            segments_gdf = segments_gdf[segments_gdf['segment_start_time'] < end_ts]
+            logger.info(f"Filtered segments by start_time < {end_ts}: {len(segments_gdf):,} segments remaining.")
 
-    if end_ts is not None:
-        segments_gdf['segment_start_time'] = to_utc_datetime(segments_gdf['segment_start_time'])
-        segments_gdf = segments_gdf[segments_gdf['segment_start_time'] < end_ts]
-        logger.info(f"Filtered segments by start_time < {end_ts}: {len(segments_gdf):,} segments remaining.")
+        axis_obj = None
+        if fairway_axis is not None:
+            if isinstance(fairway_axis, FairwayAxis):
+                axis_obj = fairway_axis
+            else:
+                logger.info(f"Loading fairway axis from {fairway_axis} (river={river_name})...")
+                axis_obj = FairwayAxis.load(fairway_axis, river_name=river_name, metric_crs=metric_crs)
 
-    axis_obj = None
-    if fairway_axis is not None:
-        if isinstance(fairway_axis, FairwayAxis):
-            axis_obj = fairway_axis
-        else:
-            logger.info(f"Loading fairway axis from {fairway_axis} (river={river_name})...")
-            axis_obj = FairwayAxis.load(fairway_axis, river_name=river_name, metric_crs=metric_crs)
+        if stationary_file is not None:
+            logger.info(f"Extracting stationary/anchored vessels (min_speed={min_moving_speed} m/s)...")
+            stat_gdf = extract_stationary_vessels(segments_gdf, fairway_axis=axis_obj, min_moving_speed=min_moving_speed)
+            stat_gdf = to_lonlat_crs(stat_gdf)
+            vessel_cnt = stat_gdf['MMSI'].nunique() if not stat_gdf.empty else 0
+            logger.info(f"Found {len(stat_gdf):,} stationary segments across {vessel_cnt:,} vessels.")
+            logger.info(f"Saving stationary vessels to {stationary_file}...")
+            write_vector(stat_gdf, stationary_file)
 
-    if stationary_file is not None:
-        logger.info(f"Extracting stationary/anchored vessels (min_speed={min_moving_speed} m/s)...")
-        stat_gdf = extract_stationary_vessels(segments_gdf, fairway_axis=axis_obj, min_moving_speed=min_moving_speed)
-        stat_gdf = to_lonlat_crs(stat_gdf)
-        vessel_cnt = stat_gdf['MMSI'].nunique() if not stat_gdf.empty else 0
-        logger.info(f"Found {len(stat_gdf):,} stationary segments across {vessel_cnt:,} vessels.")
-        logger.info(f"Saving stationary vessels to {stationary_file}...")
-        write_vector(stat_gdf, stationary_file)
-
-    logger.info(f"Detecting encounters (max_distance={max_distance_m}m, exclude_stationary={exclude_stationary})...")
-    events_gdf = detect_encounters(
-        segments_gdf,
-        max_distance_m=max_distance_m,
-        time_bin_minutes=time_bin_minutes,
-        merge_gap_minutes=merge_gap_minutes,
-        exclude_stationary=exclude_stationary,
-        min_moving_speed=min_moving_speed,
-        fairway_axis=axis_obj,
-        metric_crs=metric_crs,
-        client=client,
-        max_segment_duration_s=max_segment_duration_s,
-    )
-
-    if start_ts is not None and not events_gdf.empty:
-        events_gdf = events_gdf[events_gdf['cpa_time'] >= start_ts].reset_index(drop=True)
-    if end_ts is not None and not events_gdf.empty:
-        events_gdf = events_gdf[events_gdf['cpa_time'] < end_ts].reset_index(drop=True)
-
-    logger.info(f"Found {len(events_gdf):,} encounter events.")
-
-    logger.info(f"Saving encounters to {output_file}...")
-    write_vector(events_gdf, output_file)
-
-    if timeseries_file is not None and not events_gdf.empty:
-        logger.info(f"Generating encounter time series (step={timeseries_step_seconds}s)...")
-        ts_gdf = generate_encounter_timeseries(
+        logger.info(f"Detecting encounters (max_distance={max_distance_m}m, exclude_stationary={exclude_stationary})...")
+        events_gdf = detect_encounters(
             segments_gdf,
-            events_gdf,
-            step_seconds=timeseries_step_seconds,
+            max_distance_m=max_distance_m,
+            time_bin_minutes=time_bin_minutes,
+            merge_gap_minutes=merge_gap_minutes,
+            exclude_stationary=exclude_stationary,
+            min_moving_speed=min_moving_speed,
             fairway_axis=axis_obj,
             metric_crs=metric_crs,
             client=client,
-            max_distance_m=max_distance_m,
+            max_segment_duration_s=max_segment_duration_s,
         )
-        logger.info(f"Generated {len(ts_gdf):,} time series connecting lines.")
-        logger.info(f"Saving encounter time series to {timeseries_file}...")
-        write_vector(ts_gdf, timeseries_file)
+
+        if start_ts is not None and not events_gdf.empty:
+            events_gdf = events_gdf[events_gdf['cpa_time'] >= start_ts].reset_index(drop=True)
+        if end_ts is not None and not events_gdf.empty:
+            events_gdf = events_gdf[events_gdf['cpa_time'] < end_ts].reset_index(drop=True)
+
+        logger.info(f"Found {len(events_gdf):,} encounter events.")
+
+        logger.info(f"Saving encounters to {output_file}...")
+        write_vector(events_gdf, output_file)
+
+        if timeseries_file is not None and not events_gdf.empty:
+            logger.info(f"Generating encounter time series (step={timeseries_step_seconds}s)...")
+            ts_gdf = generate_encounter_timeseries(
+                segments_gdf,
+                events_gdf,
+                step_seconds=timeseries_step_seconds,
+                fairway_axis=axis_obj,
+                metric_crs=metric_crs,
+                client=client,
+                max_distance_m=max_distance_m,
+            )
+            logger.info(f"Generated {len(ts_gdf):,} time series connecting lines.")
+            logger.info(f"Saving encounter time series to {timeseries_file}...")
+            write_vector(ts_gdf, timeseries_file)
 
 
 
