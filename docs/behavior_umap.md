@@ -63,3 +63,7 @@ uv run --no-sync ais-shader behavior align \
     /path/to/m01_windows.parquet /path/to/m02_windows.parquet \
     -o /path/to/aligned_out --sample-per-slice 50000
 ```
+
+## Animating time slices
+
+When exporting aligned slices for `scripts/blender/load_ais_splats.py`, pass every slice as `--reference-file` to each `export-pointcloud` call. Without it each file gets its own center and scale, and the animation shows movement that is not in the data.

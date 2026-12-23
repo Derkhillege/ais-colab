@@ -1377,7 +1377,14 @@ def behavior_align(
     default=None,
     help="Override output format (inferred from extension by default).",
 )
-def behavior_export_pointcloud(input_file, output_file, space, color_by, fmt):
+@click.option(
+    "--reference-file",
+    "reference_files",
+    type=click.Path(exists=True, path_type=Path),
+    multiple=True,
+    help="File(s) that set center and scale; repeat with all slices of an animation (default: the input file).",
+)
+def behavior_export_pointcloud(input_file, output_file, space, color_by, fmt, reference_files):
     """
     Export UMAP behavioral GeoParquet to LAS 1.2 or 3D Gaussian Splat PLY (for Blender 5.3+).
     """
@@ -1387,6 +1394,7 @@ def behavior_export_pointcloud(input_file, output_file, space, color_by, fmt):
         space=space,
         color_by=color_by,
         fmt=fmt,
+        reference_files=list(reference_files),
     )
 
 

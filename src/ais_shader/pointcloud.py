@@ -185,14 +185,30 @@ def write_las(
     return out_path
 
 
+def _raw_points(gdf: gpd.GeoDataFrame, space: str) -> np.ndarray:
+    """Unscaled (x, y, speed) per window in the requested coordinate space."""
+    if space == "geo":
+        x = 0.5 * (gdf["lon_start"].to_numpy() + gdf["lon_end"].to_numpy())
+        y = 0.5 * (gdf["lat_start"].to_numpy() + gdf["lat_end"].to_numpy())
+    else:
+        x = gdf["umap_1"].to_numpy()
+        y = gdf["umap_2"].to_numpy()
+    return np.stack([x, y, gdf["sog_mean"].to_numpy()], axis=1).astype(np.float64)
+
+
 def export_behavior_pointcloud(
     input_file: Path | str,
     output_file: Path | str,
     space: str = "geo",
     color_by: str = "anomaly",
     fmt: Optional[str] = None,
+    reference_files: Optional[list[Path | str]] = None,
 ) -> Path:
-    """Export UMAP behavioral GeoParquet to LAS 1.2 or 3D Gaussian Splat PLY."""
+    """Export UMAP behavioral GeoParquet to LAS 1.2 or 3D Gaussian Splat PLY.
+
+    ``reference_files`` set the center and scale (default: the input file).
+    Pass all slices of a time series so their positions are comparable.
+    """
     out_path = Path(output_file)
     resolved_fmt = fmt or out_path.suffix.lstrip(".").lower()
     if resolved_fmt not in {"las", "ply"}:
@@ -200,30 +216,29 @@ def export_behavior_pointcloud(
 
     gdf = gpd.read_parquet(input_file)
     n = len(gdf)
+    if space not in {"geo", "umap"}:
+        raise ValueError(f"Unsupported space: {space!r}. Expected 'geo' or 'umap'.")
+
+    # Center and scale come from the reference files, so that a series of slices shares one frame
+    reference = [gpd.read_parquet(f) for f in reference_files] if reference_files else [gdf]
+    ref_points = np.concatenate([_raw_points(r, space) for r in reference])
+    raw_pos = _raw_points(gdf, space)
 
     if space == "geo":
-        lon_mid = 0.5 * (gdf["lon_start"].to_numpy() + gdf["lon_end"].to_numpy())
-        lat_mid = 0.5 * (gdf["lat_start"].to_numpy() + gdf["lat_end"].to_numpy())
-        sog = gdf["sog_mean"].to_numpy()
-        center_lon = float(np.median(lon_mid)) if n > 0 else 4.5
-        center_lat = float(np.median(lat_mid)) if n > 0 else 53.0
-        geo_x = ((lon_mid - center_lon) * 67.0).astype(np.float32)
-        geo_y = ((lat_mid - center_lat) * 111.0).astype(np.float32)
-        geo_z = (sog * 1.5).astype(np.float32)
-        positions = np.stack([geo_x, geo_y, geo_z], axis=1)
-    elif space == "umap":
-        u1 = gdf["umap_1"].to_numpy()
-        u2 = gdf["umap_2"].to_numpy()
-        sog = gdf["sog_mean"].to_numpy()
-        raw_pos = np.stack([u1, u2, sog], axis=1)
-        if n > 0:
-            center = raw_pos.mean(axis=0)
-            span = max(float(np.ptp(raw_pos, axis=0).max()), 1e-6)
-            positions = ((raw_pos - center) / span * 20.0).astype(np.float32)
+        if len(ref_points):
+            center = np.median(ref_points[:, :2], axis=0)
         else:
-            positions = raw_pos.astype(np.float32)
+            center = np.array([4.5, 53.0])
+        geo_x = (raw_pos[:, 0] - center[0]) * 67.0
+        geo_y = (raw_pos[:, 1] - center[1]) * 111.0
+        geo_z = raw_pos[:, 2] * 1.5
+        positions = np.stack([geo_x, geo_y, geo_z], axis=1).astype(np.float32)
+    elif len(ref_points):
+        center = ref_points.mean(axis=0)
+        span = max(float(np.ptp(ref_points, axis=0).max()), 1e-6)
+        positions = ((raw_pos - center) / span * 20.0).astype(np.float32)
     else:
-        raise ValueError(f"Unsupported space: {space!r}. Expected 'geo' or 'umap'.")
+        positions = raw_pos.astype(np.float32)
 
     if color_by == "anomaly":
         if "anomaly_type" not in gdf.columns:

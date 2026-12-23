@@ -273,3 +273,24 @@ def test_lof_contamination_can_be_set_for_large_fits():
     assert _resolve_lof_contamination(0.015, 100_000, None) == 0.002
     assert _resolve_lof_contamination(0.015, 1_000, None) == 0.015
     assert _resolve_lof_contamination(0.015, 100_000, 0.05) == 0.05
+
+
+def test_pointcloud_slices_share_one_frame(tmp_path: Path):
+    def write(name: str, u1: list[float]) -> Path:
+        frame = gpd.GeoDataFrame(
+            {"umap_1": u1, "umap_2": [0.0, 0.0], "sog_mean": [5.0, 5.0], "anomaly_type": ["normal", "normal"]},
+            geometry=gpd.points_from_xy([4.0, 4.1], [52.0, 52.1]),
+            crs="EPSG:4326",
+        )
+        path = tmp_path / f"{name}.geoparquet"
+        frame.to_parquet(path)
+        return path
+
+    slices = [write("a", [1.0, 2.0]), write("b", [1.0, 9.0])]
+    first_points = []
+    for path in slices:
+        out = export_behavior_pointcloud(path, path.with_suffix(".las"), space="umap", reference_files=slices)
+        first_points.append(struct.unpack_from("<3i", out.read_bytes(), 227))
+        offset = struct.unpack_from("<3d", out.read_bytes(), 155)
+        first_points[-1] = tuple(round(o + i * 1e-4, 3) for o, i in zip(offset, first_points[-1]))
+    assert first_points[0] == first_points[1]
