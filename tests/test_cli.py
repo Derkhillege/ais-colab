@@ -1,3 +1,4 @@
+import pytest
 from click.testing import CliRunner
 from ais_shader.cli import cli, _default_output_path
 from pathlib import Path
@@ -97,3 +98,22 @@ def test_behavior_umap_help():
     assert "--output-dir" in result.output
 
 
+
+@pytest.mark.parametrize(
+    "command, target",
+    [
+        (["render"], "run_rendering"),
+        (["preprocess", "{input}"], "run_preprocessing"),
+        (["analyze-passage", "--passage-file", "{input}", "--ais-dir", "{dir}", "--output-file", "{dir}/out.gpkg"], "run_passage_analysis"),
+    ],
+)
+def test_command_options_match_signature(command, target, tmp_path, monkeypatch):
+    """Every declared option must be accepted by the command function."""
+    input_file = tmp_path / "input.parquet"
+    input_file.touch()
+    calls = []
+    monkeypatch.setattr(f"ais_shader.cli.{target}", lambda *args, **kwargs: calls.append(args))
+    args = [a.format(input=input_file, dir=tmp_path) for a in command]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert len(calls) == 1

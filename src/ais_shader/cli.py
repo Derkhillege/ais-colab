@@ -76,37 +76,7 @@ def cli():
     "--scheduler",
     type=str,
     default=None,
-    help="Address of the Dask scheduler (e.g., tcp://127.0.0.1:8786). If None, starts a local or Slurm cluster.",
-)
-@click.option(
-    "--cluster-type",
-    type=click.Choice(["local", "slurm"]),
-    default="local",
-    help="Dask cluster type when --scheduler is not set (default: local).",
-)
-@click.option(
-    "--n-workers",
-    type=int,
-    default=4,
-    help="Number of Slurm worker jobs when --cluster-type=slurm (default: 4).",
-)
-@click.option(
-    "--cores-per-worker",
-    type=int,
-    default=16,
-    help="Cores per Slurm worker job (default: 16).",
-)
-@click.option(
-    "--memory-per-worker",
-    type=str,
-    default="28GB",
-    help="Memory per Slurm worker job (default: 28GB).",
-)
-@click.option(
-    "--walltime",
-    type=str,
-    default="01:00:00",
-    help="Walltime for Slurm worker jobs (default: 01:00:00).",
+    help="Address of the Dask scheduler (e.g., tcp://127.0.0.1:8786). If None, starts a local cluster.",
 )
 @click.option(
     "--input-file",
@@ -174,37 +144,7 @@ def postprocess(run_dir, base_zoom, scheduler, clean_intermediate, cogs, config_
     "--scheduler",
     type=str,
     default=None,
-    help="Address of the Dask scheduler (e.g., tcp://127.0.0.1:8786). If None, starts a local or Slurm cluster.",
-)
-@click.option(
-    "--cluster-type",
-    type=click.Choice(["local", "slurm"]),
-    default="local",
-    help="Dask cluster type when --scheduler is not set (default: local).",
-)
-@click.option(
-    "--n-workers",
-    type=int,
-    default=4,
-    help="Number of Slurm worker jobs when --cluster-type=slurm (default: 4).",
-)
-@click.option(
-    "--cores-per-worker",
-    type=int,
-    default=16,
-    help="Cores per Slurm worker job (default: 16).",
-)
-@click.option(
-    "--memory-per-worker",
-    type=str,
-    default="28GB",
-    help="Memory per Slurm worker job (default: 28GB).",
-)
-@click.option(
-    "--walltime",
-    type=str,
-    default="01:00:00",
-    help="Walltime for Slurm worker jobs (default: 01:00:00).",
+    help="Address of the Dask scheduler (e.g., tcp://127.0.0.1:8786). If None, starts a local cluster.",
 )
 @click.option(
     "--spatial-index/--no-spatial-index",
@@ -359,37 +299,7 @@ def convert_csv(input_file, output_file, scheduler, bbox, start_time, end_time):
     "--scheduler",
     type=str,
     default=None,
-    help="Address of the Dask scheduler (e.g., tcp://127.0.0.1:8786). If None, starts a local or Slurm cluster.",
-)
-@click.option(
-    "--cluster-type",
-    type=click.Choice(["local", "slurm"]),
-    default="local",
-    help="Dask cluster type when --scheduler is not set (default: local).",
-)
-@click.option(
-    "--n-workers",
-    type=int,
-    default=4,
-    help="Number of Slurm worker jobs when --cluster-type=slurm (default: 4).",
-)
-@click.option(
-    "--cores-per-worker",
-    type=int,
-    default=16,
-    help="Cores per Slurm worker job (default: 16).",
-)
-@click.option(
-    "--memory-per-worker",
-    type=str,
-    default="28GB",
-    help="Memory per Slurm worker job (default: 28GB).",
-)
-@click.option(
-    "--walltime",
-    type=str,
-    default="01:00:00",
-    help="Walltime for Slurm worker jobs (default: 01:00:00).",
+    help="Address of the Dask scheduler (e.g., tcp://127.0.0.1:8786). If None, starts a local cluster.",
 )
 def analyze_passage(passage_file, ais_dir, output_file, max_time_gap, scheduler):
     """
